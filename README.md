@@ -211,15 +211,13 @@
   同一用户下开发目录与 release 版算同一份；`--shot` 截图模式不抢锁。
 - **关闭行为（首次选择后长期记住）**：首次点窗口右上角关闭（或 Alt+F4）时弹出三选一：
   「最小化到托盘」/「退出程序」/「取消」；选定后写入 `data/console_v2.json` 的 `close_action`
-  （`tray` / `quit`）永久记住，以后点 X 直接按所选执行、不再询问：
-  - `tray`：点 X 静默隐藏到托盘，弹一次托盘气泡提示（服务器继续在后台运行，不弹确认）；
-  - `quit`：点 X 直接退出；若 `DayZServer_x64` 还在运行，先弹
-    「当前服务器还在运行中，是否关闭本软件？」确认（取消则保持打开；说明关闭软件不会结束服务器进程）；
-  - `""`（每次询问）：每次点 X 都弹选择框。服务器运行中时选择框文字为
-    「当前服务器还在运行中，是否关闭本软件？」并说明本次选择会被记住。
+  （`tray` / `quit`）永久记住，以后点 X 直接按所选执行、不再询问（不做「服务器运行中」确认）：
+  - `tray`：点 X 静默隐藏到托盘，弹一次托盘气泡提示（服务器继续在后台运行）；
+  - `quit`：点 X 直接退出程序（关闭软件不会结束正在运行的 `DayZServer_x64` 进程）；
+  - `""`（每次询问）：每次点 X 都弹选择框，并说明本次选择会被记住。
 - **系统托盘**：右下角托盘图标（悬停提示「DayZ 服务器控制台」）——
   单击 / 双击图标 = 重新显示主界面并抢到前台；右键菜单 =「显示主界面」/「更改关闭方式…」/「退出程序」：
-  退出程序在服务器运行中也会先确认；「更改关闭方式…」可选 最小化到托盘 / 退出程序 / 每次询问，
+  「退出程序」直接退出；「更改关闭方式…」可选 最小化到托盘 / 退出程序 / 每次询问，
   立即生效并写入 `close_action`（选「每次询问」写回空值）。
   Windows 11 默认会把新托盘图标收进「^」溢出区，拖到任务栏上即可常显。
   系统托盘不可用（无桌面环境）时自动退回「关闭 = 直接退出」。
@@ -273,12 +271,12 @@ python tools\dev_suite.py --only vehicle_event_test.py,modcfg_exp_test.py
 
 `tools/` 下为 v2 自检脚本；`maps_test.py` 为历史遗留脚本（界面文案已变更，未纳入默认列表）。
 
-## 打包（目录模式 onedir）
+## 打包（单文件 exe）
 
-`_开发产物/exe_v2/DayZServerConsole_v0.2.0-beta.spec` 使用 `EXE(..., exclude_binaries=True)` + `COLLECT(...)`
-产出 `dist/DayZServerConsole_v0.2.0-beta/`（`DayZServerConsole_v0.2.0-beta.exe` + `_internal/`），release zip 同步打包
-exe、`_internal/**`、`使用说明.txt` 与 `data/defaults/serverDZ.cfg`。
-不用 PyInstaller 单文件（onefile）：onefile 每次启动解压到 `%TEMP%\_MEIxxxxxx`，退出时若
-`VCRUNTIME140*.dll` 被安全软件扫描占用，引导程序清理失败会弹
-「Failed to remove temporary directory」并在 `%TEMP%` 留下 `_MEI` 残留；目录模式不解压不清理，启动也更快。
-部署时 exe 与 `_internal/` 必须放在同一目录一起复制。
+`_开发产物/exe_v2/DayZServerConsole_v0.2.0-beta.spec` 为 PyInstaller **单文件（onefile）**构建配置，
+产出 `dist/DayZServerConsole_v0.2.0-beta.exe`（约 39MB，独立可执行，无需附带文件夹）；release zip 同步打包
+该 exe、`使用说明.txt` 与 `data/defaults/serverDZ.cfg`。
+
+> 说明：曾试过目录模式（onedir，exe + `_internal/`）来规避 onefile 退出清理 `%TEMP%\_MEIxxxxxx` 时
+> 偶发的「Failed to remove temporary directory」警告框；现按使用习惯改回单文件，分发只需一个 exe。
+> 若再遇到该警告框，重启软件或清理 `%TEMP%\_MEI*` 即可，不影响功能。

@@ -7,7 +7,7 @@
      右键不触发、「更改关闭方式…」触发 closeModeRequested；
   4) 主窗口：未启用托盘时关闭直接退出；启用后首次关闭三选一（取消 / 最小化到托盘 / 退出程序）
      并长期记住（写入 console_v2.json 的 close_action，重启仍有效）；记住后点 X 不再询问；
-     服务器运行中：退出路径弹出「当前服务器还在运行中，是否关闭本软件？」确认，收进托盘不弹；
+     点 X 选退出 / 托盘右键退出都直接执行，不再做「服务器运行中」确认；
      托盘右键「更改关闭方式…」可重选（托盘 / 退出 / 每次询问）；bring_to_front 从托盘恢复、
      quit_from_tray 隐藏托盘并置强制退出标记、enable_tray 关掉「最后窗口关闭即退出」；
      _relaunch_with_scale 给新进程带 DSC_RELAUNCH 标志。
@@ -267,18 +267,15 @@ def test_window_close():
             check(not win.isVisible() and not asked2,
                   "已记住 tray：再次点关闭不再询问、直接隐藏到托盘")
 
-            # (f) 已记住 tray 且服务器运行中：收进托盘不关软件，不弹确认
+            # (f) 已记住 tray 且服务器运行中：收进托盘、不关软件、不弹任何确认
             running["v"] = [4321]
             win.bring_to_front()
             _pump(4)
-            cfm: list[int] = []
-            win.confirm_quit_while_running = lambda: (cfm.append(1) or False)
             win.close()
             _pump(4)
-            check(not win.isVisible() and not asked2 and not cfm,
-                  "已记住 tray + 服务器运行中：点关闭直接收进托盘，不弹「是否关闭本软件」")
+            check(not win.isVisible() and not asked2 and not getattr(win, "_force_quit", False),
+                  "已记住 tray + 服务器运行中：点关闭直接收进托盘（无确认框）")
             running["v"] = []
-            win.confirm_quit_while_running = lambda: True
 
             # (g) 托盘右键「更改关闭方式…」→ 选「退出程序」：记住 quit
             win.bring_to_front()
@@ -287,53 +284,37 @@ def test_window_close():
             _pump(4)
             check(win.close_mode() == "quit", "更改关闭方式选「退出程序」：记忆改为 quit")
 
-            # (h) 已记住 quit + 服务器运行中：点 X 弹「是否关闭本软件」；取消则窗口保留
-            running["v"] = [4321]
-            cfm.clear()
-            win.confirm_quit_while_running = lambda: (cfm.append(1) or False)
+            # (h) 已记住 quit + 服务器运行中：点 X 直接退出（不再弹确认）
             qhit: list[int] = []
             orig_qft = win.quit_from_tray
             win.quit_from_tray = lambda: qhit.append(1)
+            running["v"] = [4321]
             win.close()
             _pump(4)
-            check(cfm == [1] and not qhit and win.isVisible(),
-                  "记住 quit + 服务器运行中：先确认「是否关闭本软件」，取消则保持打开")
-            win.confirm_quit_while_running = lambda: (cfm.append(2) or True)
-            win.close()
-            _pump(4)
-            check(qhit == [1] and cfm == [1, 2],
-                  "确认框选「关闭本软件」→ 调 quit_from_tray 退出")
-            win.quit_from_tray = orig_qft
-
-            # (i) 已记住 quit 且服务器未运行：直接退出（不弹确认）
+            check(qhit == [1], "记住 quit + 服务器运行中：点关闭直接退出、不弹确认")
             running["v"] = []
+
+            # (i) 已记住 quit 且服务器未运行：直接退出
             qhit.clear()
             win.quit_from_tray = lambda: qhit.append(1)
             win.show()
             _pump(4)
-            cfm.clear()
-            win.confirm_quit_while_running = lambda: (cfm.append(1) or False)
             win.close()
             _pump(4)
-            check(qhit == [1] and not cfm, "记住 quit + 服务器未运行：点关闭直接退出、不弹确认")
+            check(qhit == [1], "记住 quit + 服务器未运行：点关闭直接退出")
             win.quit_from_tray = orig_qft
 
-            # (j) 托盘右键「退出程序」：服务器运行中先确认
+            # (j) 托盘右键「退出程序」：服务器运行中也直接退出，不弹确认
             running["v"] = [4321]
             qhit.clear()
             win.quit_from_tray = lambda: qhit.append(1)
-            win.confirm_quit_while_running = lambda: False
             win._tray_quit_requested()
-            check(not qhit, "托盘菜单退出：服务器运行中且取消确认 → 不退出")
-            win.confirm_quit_while_running = lambda: True
-            win._tray_quit_requested()
-            check(qhit == [1], "托盘菜单退出：确认后调 quit_from_tray")
+            check(qhit == [1], "托盘菜单退出：服务器运行中直接退出、不弹确认")
             win.quit_from_tray = orig_qft
             running["v"] = []
 
-            # (k) 关闭提示 / 确认框真实文案（用 FakeMsgBox 拦截 QMessageBox）
+            # (k) 关闭提示 / 更改关闭方式真实文案（用 FakeMsgBox 拦截 QMessageBox）
             win.ask_close_action = window_v2.MainWindow.ask_close_action.__get__(win)
-            win.confirm_quit_while_running = window_v2.MainWindow.confirm_quit_while_running.__get__(win)
             win.ask_close_mode = window_v2.MainWindow.ask_close_mode.__get__(win)
             orig_mb = window_v2.QMessageBox
             window_v2.QMessageBox = _FakeMsgBox
@@ -341,9 +322,12 @@ def test_window_close():
                 running["v"] = [4321]
                 _FakeMsgBox.pick = "取消"
                 act = win.ask_close_action()
-                check(act == "cancel" and "当前服务器还在运行中，是否关闭本软件？" in _FakeMsgBox.last_text
-                      and "更改关闭方式" in _FakeMsgBox.last_info,
-                      "关闭提示（服务器运行中）文案含「当前服务器还在运行中，是否关闭本软件？」并说明会记住")
+                check(act == "cancel" and "最小化到系统托盘" in _FakeMsgBox.last_text
+                      and "本次选择会被记住" in _FakeMsgBox.last_info,
+                      "关闭提示（服务器运行中）也是常规问法，不再出现「是否关闭本软件」")
+                check("是否关闭本软件" not in _FakeMsgBox.last_text
+                      and "运行中" not in _FakeMsgBox.last_text,
+                      "关闭提示文案里没有服务器运行中确认字样")
                 _FakeMsgBox.pick = "最小化到托盘"
                 check(win.ask_close_action() == "tray", "关闭提示按钮：最小化到托盘 → tray")
                 _FakeMsgBox.pick = "退出程序"
@@ -353,12 +337,6 @@ def test_window_close():
                 win.ask_close_action()
                 check("最小化到系统托盘" in _FakeMsgBox.last_text and "本次选择会被记住" in _FakeMsgBox.last_info,
                       "关闭提示（服务器未运行）沿用原问法并说明会记住")
-                _FakeMsgBox.pick = "取消"
-                check(win.confirm_quit_while_running() is False, "确认框选取消 → False")
-                check("当前服务器还在运行中，是否关闭本软件？" in _FakeMsgBox.last_text,
-                      "退出确认框文案：当前服务器还在运行中，是否关闭本软件？")
-                _FakeMsgBox.pick = "关闭本软件"
-                check(win.confirm_quit_while_running() is True, "确认框选「关闭本软件」→ True")
                 _FakeMsgBox.pick = "每次询问"
                 check(win.ask_close_mode() == "", "更改关闭方式选「每次询问」→ 空（恢复每次询问）")
                 _FakeMsgBox.pick = "最小化到托盘"
@@ -406,7 +384,7 @@ def test_window_close():
     finally:
         core.running_pids = orig_rp
         shutil.rmtree(tmp, ignore_errors=True)
-    print("[PASS] window: 无托盘直接关 / 首次询问并记住 / tray 静默 / quit 运行中确认 / 托盘改状态 / 托盘退出")
+    print("[PASS] window: 无托盘直接关 / 首次询问并记住 / tray 静默 / quit 直接退出（含服务器运行中，无确认） / 托盘改状态 / 托盘退出")
 
 
 def main():

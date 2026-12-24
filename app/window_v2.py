@@ -5607,7 +5607,7 @@ class MainWindow(QMainWindow):
     # ---------- 系统托盘 / 关闭提示 ----------
     CLOSE_MODE_LABELS = {
         "tray": "关闭时最小化到托盘（不再询问）",
-        "quit": "关闭时直接退出程序（服务器运行中会再确认）",
+        "quit": "关闭时直接退出程序",
         "": "每次关闭都询问",
     }
 
@@ -5638,12 +5638,6 @@ class MainWindow(QMainWindow):
             app.setQuitOnLastWindowClosed(False)
         return True
 
-    def _server_running(self) -> bool:
-        try:
-            return bool(core.running_pids())
-        except Exception:  # noqa: BLE001
-            return False
-
     def close_mode(self) -> str:
         """记住的关闭行为：'tray' 最小化到托盘 / 'quit' 直接退出 / '' 每次询问。"""
         v = str(self.settings.get("close_action", "") or "").strip().lower()
@@ -5662,30 +5656,17 @@ class MainWindow(QMainWindow):
             pass
 
     def ask_close_action(self) -> str:
-        """关闭提示：返回值 "tray"（最小化到托盘）/ "quit"（退出程序）/ "cancel"（取消）。
-
-        服务器运行中时标题文字改为「当前服务器还在运行中，是否关闭本软件？」。
-        """
-        running = self._server_running()
+        """关闭提示：返回值 "tray"（最小化到托盘）/ "quit"（退出程序）/ "cancel"（取消）。"""
         box = QMessageBox(self)
-        box.setIcon(QMessageBox.Icon.Warning if running else QMessageBox.Icon.Question)
+        box.setIcon(QMessageBox.Icon.Question)
         box.setWindowTitle("关闭 DayZ 服务器控制台")
-        if running:
-            box.setText("当前服务器还在运行中，是否关闭本软件？")
-            box.setInformativeText(
-                "最小化到托盘：控制台留在后台，服务器继续运行；\n"
-                "退出程序：关闭本软件（不会结束正在运行的服务器进程）。\n\n"
-                "本次选择会被记住，下次点关闭直接按所选执行；\n"
-                "如需更改：右键托盘图标选「更改关闭方式…」。"
-            )
-        else:
-            box.setText("要让控制台最小化到系统托盘继续在后台运行，还是退出程序？")
-            box.setInformativeText(
-                "最小化到托盘后：单击或双击托盘图标可重新打开；\n"
-                "右键托盘图标选「退出程序」可完全退出。\n\n"
-                "本次选择会被记住，下次点关闭直接按所选执行；\n"
-                "如需更改：右键托盘图标选「更改关闭方式…」。"
-            )
+        box.setText("要让控制台最小化到系统托盘继续在后台运行，还是退出程序？")
+        box.setInformativeText(
+            "最小化到托盘后：单击或双击托盘图标可重新打开；\n"
+            "右键托盘图标选「退出程序」可完全退出。\n\n"
+            "本次选择会被记住，下次点关闭直接按所选执行；\n"
+            "如需更改：右键托盘图标选「更改关闭方式…」。"
+        )
         btn_tray = box.addButton("最小化到托盘", QMessageBox.ButtonRole.AcceptRole)
         btn_quit = box.addButton("退出程序", QMessageBox.ButtonRole.DestructiveRole)
         btn_cancel = box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
@@ -5699,23 +5680,6 @@ class MainWindow(QMainWindow):
             return "quit"
         return "cancel"
 
-    def confirm_quit_while_running(self) -> bool:
-        """已记住「直接退出」时，服务器运行中再确认一次：是否关闭本软件。"""
-        box = QMessageBox(self)
-        box.setIcon(QMessageBox.Icon.Warning)
-        box.setWindowTitle("关闭 DayZ 服务器控制台")
-        box.setText("当前服务器还在运行中，是否关闭本软件？")
-        box.setInformativeText(
-            "关闭本软件不会结束正在运行的服务器进程（服务器继续在后台运行）；\n"
-            "重新打开本软件即可继续查看日志与管理。"
-        )
-        btn_quit = box.addButton("关闭本软件", QMessageBox.ButtonRole.DestructiveRole)
-        btn_cancel = box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
-        box.setDefaultButton(btn_cancel)
-        box.setEscapeButton(btn_cancel)
-        box.exec()
-        return box.clickedButton() is btn_quit
-
     def ask_close_mode(self) -> str | None:
         """「更改关闭方式」选择框：返回 'tray' / 'quit' / ''（每次询问）/ None（取消）。"""
         box = QMessageBox(self)
@@ -5726,7 +5690,7 @@ class MainWindow(QMainWindow):
         box.setInformativeText(
             f"当前设置：{self.CLOSE_MODE_LABELS.get(cur, self.CLOSE_MODE_LABELS[''])}\n"
             "· 最小化到托盘：点 X 后静默留在系统托盘，不再询问（服务器继续运行）；\n"
-            "· 退出程序：点 X 后直接退出；若服务器仍在运行会再确认一次；\n"
+            "· 退出程序：点 X 后直接退出；\n"
             "· 每次询问：每次点 X 都弹出选择框。\n\n"
             "选择后立即生效并记住，下次启动仍然有效。"
         )
@@ -5765,9 +5729,7 @@ class MainWindow(QMainWindow):
             )
 
     def _tray_quit_requested(self) -> None:
-        """托盘右键「退出程序」：服务器运行中先确认「是否关闭本软件」。"""
-        if self._server_running() and not self.confirm_quit_while_running():
-            return
+        """托盘右键「退出程序」：直接退出。"""
         self.quit_from_tray()
 
     def closeEvent(self, event) -> None:  # noqa: N802 (Qt 命名)
@@ -5798,10 +5760,7 @@ class MainWindow(QMainWindow):
             self.hide()
             self._tray.notify_minimized()
             return
-        # 已记住「直接退出」：服务器还在运行 → 确认「是否关闭本软件」；否则直接退出
-        if self._server_running() and not self.confirm_quit_while_running():
-            event.ignore()
-            return
+        # 已记住「直接退出」：直接退出
         event.ignore()
         self.quit_from_tray()
 
