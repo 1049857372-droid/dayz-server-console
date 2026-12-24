@@ -1,10 +1,10 @@
 # DayZ Server Console v2（独立版）
 
-> 当前版本：**测试版 0.2**（`v0.2.0-beta`，Windows 64 位目录模式已打包至 `../_开发产物/exe_v2/release/`：exe + `_internal/` 一起分发）
+> 当前版本：**测试版 0.2**（`v0.2.0-beta`）。Windows 64 位可执行版（目录模式：`DayZServerConsole_v0.2.0-beta.exe` + `_internal/`）见 [Releases](../../releases) 的 `DayZServerConsole_测试版0.2_win64.zip`，解压后双击 exe 即可，exe 与 `_internal/` 必须放在同一目录。
 
-现代风格的 DayZ 私服开服控制台（PySide6）。本目录即 v2 独立版：不再包含旧版 v1
-（`main.py` / `app/main_window.py` 那一套）的入口与专属模块，旧版源码已整体归档到
-`../_已移除功能/DayZServerConsole_v1归档_20261220/`。
+现代风格的 DayZ 私服开服控制台（PySide6），面向 DayZ 独立服 / 社区服的日常运维：
+换地图、模组预设、CFG / 地图配置 / 模组配置可视化编辑、事件管理、存档点备份还原、VPP 权限管理等。
+仓库只包含 v2 独立版（旧版 v1 已归档，不在此仓库）。
 
 ## 启动
 
@@ -260,7 +260,7 @@
 
 ## 环境 / 依赖
 
-- Python 3.10+ 与 `PySide6`（本机使用 WorkBuddy Python 3.13：`C:\Users\10498\.workbuddy\binaries\python\versions\3.13.12\python.exe`）。
+- Python 3.10+ 与 `PySide6`（开发机使用 WorkBuddy 自带的 Python 3.13；也可自行安装系统 Python 后 `pip install PySide6`）。
 - 缺依赖时：`python -m pip install PySide6-Essentials -i https://mirrors.aliyun.com/pypi/simple/`
 - 启动脚本按 `DAYZ_CONSOLE_PYTHON` → WorkBuddy Python → 系统 `python` 的顺序查找解释器。
 
