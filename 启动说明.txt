@@ -1,0 +1,88 @@
+DayZ Server Console v2（独立版）测试版 0.2 — 启动说明
+==================================================
+
+【启动文件是哪一个】
+  双击：  启动控制台_v2.bat      ← 就这个（启动控制台.bat 已改为等价的转发入口）
+  排查：  诊断启动.bat            ← 控制台模式打印环境自检后再启动
+  自检：  一键自检.bat            ← 跑 tools\dev_suite.py 全部 v2 回归用例
+
+  旧版 v1（main.py / main_window.py）已整体移除并归档，v2 不再依托旧版运行。
+  不要直接双击 main_v2.py（可能关联到微软商店占位程序）。
+
+【首次启动：设置向导（6 步）】
+  ① 欢迎
+  ② 选择服务器目录（含 DayZServer_x64.exe）——自动从 Steam 识别填入，不对可手动改
+  ③ 选择工作模式
+       - 独立模式 internal：软件目录建 DAYZ_start（A_Mods / A_ServerMods / A_Profiles / mpmissions，
+         serverDZ.cfg 放根目录，由内置全面汉化版模板写入），地图任务从服务器复制
+       - 服务器模式 server：模组链接直接挂服务器根目录，只建 A_Profiles，CFG 同样默认用内置全面汉化版
+  ④ 部署工作文件夹
+  ⑤ 模组源（自动从 Steam 识别客户端 DayZ\!Workshop，含 @XXX 的目录，可手动改）与端口
+  ⑥ 完成 → 加载/新建预设 → 点「启动」
+
+  服务器无 mpmissions 或里面没有地图任务时，向导与主界面都会提示「需手动配置」。
+  默认 CFG = data\defaults\serverDZ.cfg（全面汉化版，官方示例会自动备份替换，自定义 CFG 不覆盖）。
+
+【日常使用】
+  - 选预设 → 点「启动」：按预设重建模组链接并拉起服务器
+  - 点「关闭服务器」：内置 taskkill，无需 .bat
+  - 所有设置存 data\console_v2.json；预设存 data\presets_v2.json；地图绑定存 data\maps_v2.json；
+    自定义友情链接存 data\links_v2.json（内置链接写死在程序里，不可删除）
+  - 顶栏「⚙ 设置」可改路径、模式、端口、界面缩放；「清零设置」会先备份再回到首次向导
+  - 单实例：同一用户只允许运行一份控制台，再次双击会唤醒已在运行的窗口（从托盘里也会重新显示）
+  - 关闭提示：点右上角关闭可选「最小化到托盘 / 退出程序 / 取消」；托盘图标（可能在右下角「^」里）
+    单击 / 双击重新打开，右键「退出程序」完全退出
+  - 应用图标：exe / 窗口 / 任务栏 / 托盘统一图标（取自 @ServerIcons 的 server-rack 服务器机架图形）
+  - 地图配置存档点（回档点位，地图为大）：每张地图一份初始档 + 每个绑定预设一份预设档，
+    存 data\snapshots\；切预设 / 切地图自动保存旧档、还原目标档；首次修改地图配置时
+    弹窗提醒绑定预设；「更换地图」绑定信息里模组预设表（● 当前档 / ○ 已绑定 / ○ 未绑定）可绑定 / 切换 / 删除档位，
+    并查看核心文件 / 载具事件；「保存并立即生效」在绑定信息框右下角；
+    地图配置页「数据来源」行 / 模组配置页路径同一行只显示「● 当前绑定预设：xxx」，改动详情看悬停提示；
+    绑定信息右上「详细信息」跳到「当前绑定的文件夹」页：三大分类 = 当前绑定文件夹 / 绑定预设 /
+    配置改动登记（地图配置文件夹、模组配置文件夹，列出通过软件改过的文件 + 新增 ~ 修改 - 删除）
+  - 地图配置 → EXP 安装：点「选择 EXP 当前地图配置文件…」选 Template/<地图> 即自动安装
+    （expansion/ + expansion_ce/ 复制、CE 写入 <ce folder="expansion_ce">、追加坐标事件），
+    四个选项卡查看 EXP CE / 地图配置文件夹 / 经济核心文件 / 事件关联；
+    「删除已安装的 EXP 文件」按清单清理；expansion_ce 独立，不被经济核心整理/清除动
+  - 地图配置 → 动物事件：左侧动物事件表 + 右侧四页签（动物事件 / 动物活动区域 / 事件的引入 /
+    文件的引入）；「新建」三选一：新建空白 / 识别预设模组（扫描当前已挂载的动物事件模组，起组名点
+    「添加」即复制活动区域并写入两处引入；事件已在经济核心的勾选框置灰无需安装，未在的可勾选安装）/
+    关联 @DayZ-Dog 模组目录自动识别四块内容（只载入内存、逐页保存）；cfgeventspawns.xml /
+    cfgenvironment.xml 为写入型合并（只加 / 换对应块，其余逐字节保留）；「删除」按清单清理并逐字节还原三份原文件
+  - 地图配置 → 丧尸事件：左侧丧尸事件表 + 右侧四页签（丧尸事件 / 丧尸活动区域 / 事件的引入 /
+    文件的引入）；「新建」二选一：新建空白 / 载入地图丧尸事件（原版 Infected* 事件可多选，自动带出
+    对应区域与引入，只载入内存逐页保存）；原版事件就地更新、区域写入型合并进共用
+    env\zombie_territories.xml（只动本组事件的 <zone>）、引入语义去重；「删除」本软件新增的撤掉、
+    改过的按首次保存前快照还原，地图文件逐字节还原
+
+【快捷键】
+  Ctrl+S 保存 | F5 刷新 | Ctrl+L 清日志 | Ctrl+1/2/3 切页 | Enter 启动
+
+【目录】
+  main_v2.py             v2 程序入口
+  app\                   v2 源码（旧版专属模块已移除）
+  app\core.py            核心：工作区/链接/预设/启动参数/CFG/任务
+  app\window_v2.py       v2 界面
+  app\theme_v2.py        现代主题
+  data\console_v2.json   v2 设置
+  data\presets_v2.json   v2 预设库
+  data\maps_v2.json      v2 地图绑定
+  data\snapshots\        地图 / 模组配置存档点（初始档 + 各预设档）
+  data\links_v2.json     自定义友情链接（内置链接写死在程序里）
+  data\defaults\serverDZ.cfg  独立模式内置默认 CFG 模板（勿删）
+  data\backup\           重置/修改前的自动备份
+  data\crash_v2.log      崩溃日志（没有就是正常）
+  DAYZ_start\            独立模式工作目录（首次向导部署时生成）
+  tools\                 自检脚本（python tools\dev_suite.py）
+  _shots\                界面截图
+
+【环境 / 依赖】
+  需要 Python + PySide6。启动脚本按以下顺序找带 PySide6 的解释器：
+    环境变量 DAYZ_CONSOLE_PYTHON → WorkBuddy python → 系统 python
+  本机已装好：C:\Users\10498\.workbuddy\binaries\python\versions\3.13.12\python.exe
+  （PySide6-Essentials 6.10.3）
+  若换电脑提示缺 PySide6：
+    python -m pip install PySide6-Essentials -i https://mirrors.aliyun.com/pypi/simple/
+
+  旧版 v2 重构前备份：DayZServerConsole.bak_20261217_refactor\
+  旧版 v1 归档：..\_已移除功能\DayZServerConsole_v1归档_20261220\

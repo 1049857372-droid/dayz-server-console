@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# 备份文件（改文件前留的 .bak_日期 副本）
+*.bak*
+*.old_*
+
+# 运行时数据 / 本机配置（不随源码发布）
+DAYZ_start/
+DAYZ_start.bak*/
+data/backup/
+data/logs/
+data/presets/
+data/maps/
+data/crash_v2.log
+data/console_v2.json
+data/presets_v2.json
+data/maps_v2.json
+data/links_v2.json
+data/workspace_v2.json
+
+# 本机临时产物 / 测试夹具 / 截图
+_fixture/
+_shots/
+_*.py
+_*.bat
+.workbuddy/
+
+# 打包中间产物（exe 走 GitHub Releases，不进仓库）
+dist/
+build/
+*.spec.bak*
