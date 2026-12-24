@@ -1,6 +1,6 @@
 # DayZ Server Console v2（独立版）
 
-> 当前版本：**测试版 0.2**（`v0.2.0-beta`）。Windows 64 位可执行版（目录模式：`DayZServerConsole_v0.2.0-beta.exe` + `_internal/`）见 [Releases](../../releases) 的 `DayZServerConsole_测试版0.2_win64.zip`，解压后双击 exe 即可，exe 与 `_internal/` 必须放在同一目录。
+> 当前版本：**测试版 0.2**（`v0.2.0-beta`）。Windows 64 位可执行版（目录模式：`DayZServerConsole_v0.2.0-beta.exe` + `_internal/`）见 [Releases](../../releases/tag/v0.2.0-beta) 的 `DayZServerConsole_v0.2.0-beta_win64.zip`（[直接下载](../../releases/download/v0.2.0-beta/DayZServerConsole_v0.2.0-beta_win64.zip)），解压后双击 exe 即可，exe 与 `_internal/` 必须放在同一目录。
 
 现代风格的 DayZ 私服开服控制台（PySide6），面向 DayZ 独立服 / 社区服的日常运维：
 换地图、模组预设、CFG / 地图配置 / 模组配置可视化编辑、事件管理、存档点备份还原、VPP 权限管理等。
