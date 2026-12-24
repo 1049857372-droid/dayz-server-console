@@ -79,10 +79,8 @@ DayZ Server Console v2（独立版）测试版 0.2 — 启动说明
 【环境 / 依赖】
   需要 Python + PySide6。启动脚本按以下顺序找带 PySide6 的解释器：
     环境变量 DAYZ_CONSOLE_PYTHON → WorkBuddy python → 系统 python
-  本机已装好：C:\Users\10498\.workbuddy\binaries\python\versions\3.13.12\python.exe
+  本机已装好：%USERPROFILE%\.workbuddy\binaries\python\versions\3.13.12\python.exe
   （PySide6-Essentials 6.10.3）
   若换电脑提示缺 PySide6：
     python -m pip install PySide6-Essentials -i https://mirrors.aliyun.com/pypi/simple/
 
-  旧版 v2 重构前备份：DayZServerConsole.bak_20261217_refactor\
-  旧版 v1 归档：..\_已移除功能\DayZServerConsole_v1归档_20261220\

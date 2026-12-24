@@ -8,7 +8,7 @@ set "PY="
 if defined DAYZ_CONSOLE_PYTHON if exist "%DAYZ_CONSOLE_PYTHON%" set "PY=%DAYZ_CONSOLE_PYTHON%"
 
 rem 已装好 PySide6 的 WorkBuddy Python 3.13
-if not defined PY if exist "C:\Users\10498\.workbuddy\binaries\python\versions\3.13.12\python.exe" set "PY=C:\Users\10498\.workbuddy\binaries\python\versions\3.13.12\python.exe"
+if not defined PY if exist "%USERPROFILE%\.workbuddy\binaries\python\versions\3.13.12\python.exe" set "PY=%USERPROFILE%\.workbuddy\binaries\python\versions\3.13.12\python.exe"
 
 rem 兜底：系统 python（需自行装好 PySide6）
 if not defined PY set "PY=python"
