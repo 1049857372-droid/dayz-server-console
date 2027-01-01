@@ -229,9 +229,10 @@ QLabel#poolTitle { color: $TEXT; font-weight: 600; }
 QLabel#poolChance { color: $ACCENT; font-size: 8.5pt; font-weight: 600; }
 QLabel#poolMeta { color: $TEXT_DIM; font-size: 8pt; }
 QLabel#poolDetail { color: $MUTED; font-size: 8pt; }
-QListWidget#modList::item { border-radius: 6px; min-height: 30px; }
+QListWidget#modList { background: $PANEL; border: 1px solid $BORDER; border-radius: 8px; padding: 2px; }
+QListWidget#modList::item { border-radius: 6px; min-height: 34px; padding: 0px; margin: 1px 0px; border-left: 2px solid transparent; }
 QListWidget#modList::item:hover { background: $HOVER; }
-QListWidget#modList::item:selected { background: $SEL; }
+QListWidget#modList::item:selected { background: $SEL; border-left: 2px solid $ACCENT; }
 /* 模组行：模组名（仅服务端用强调色）+ 备注输入框 */
 #modColHeader { background: transparent; }
 #modColHead { color: $MUTED; font-size: 8.5pt; font-weight: 500; }
@@ -249,8 +250,8 @@ QTreeWidget#coordTree::item { padding: 3px 4px; border: 0px; border: 0px; border
 QTreeWidget#coordTree::item:hover { background: $HOVER; border: 0px; border-left: 2px solid transparent; }
 QTreeWidget#coordTree::item:selected { background: $SEL; color: $TEXT; border: 0px; border-left: 2px solid $ACCENT; }
 QTreeWidget#coordTree::item:selected:!active { background: $SEL; color: $TEXT; border: 0px; border-left: 2px solid $ACCENT; }
-QListWidget#presetList { background: $BG_DEEP; border: 1px solid $BORDER; border-radius: 8px; padding: 4px; color: $TEXT; }
-QListWidget#presetList::item { padding: 7px 10px; border-radius: 6px; margin: 2px 0px; border-left: 2px solid transparent; min-height: 22px; }
+QListWidget#presetList { background: $BG_DEEP; border: 1px solid $BORDER; border-radius: 8px; padding: 3px; color: $TEXT; font-size: 9pt; }
+QListWidget#presetList::item { padding: 6px 8px; border-radius: 6px; margin: 2px 0px; border-left: 2px solid transparent; min-height: 22px; }
 QListWidget#presetList::item:hover { background: $HOVER; }
 QListWidget#presetList::item:selected { background: $SEL; color: $TEXT; border-left: 2px solid $ACCENT; }
 

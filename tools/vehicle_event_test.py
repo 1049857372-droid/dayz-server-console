@@ -25,7 +25,8 @@ from app.vehicle_page import VehicleEventPage  # noqa: E402
 
 _WORK_MISSION = ROOT / "DAYZ_start" / "mpmissions" / "dayzOffline.chernarusplus"
 _FIXTURE_MISSION = ROOT / "tools" / "_fixtures" / "dayzOffline.chernarusplus"
-SRC_MISSION = _WORK_MISSION if _WORK_MISSION.is_dir() else _FIXTURE_MISSION
+# 优先用仓库内固定夹具：DAYZ_start 若被本地运行残留覆盖（缺 Terje 登记项等）会误伤断言
+SRC_MISSION = _FIXTURE_MISSION if _FIXTURE_MISSION.is_dir() else _WORK_MISSION
 RESULTS: list[tuple[str, bool, str]] = []
 
 

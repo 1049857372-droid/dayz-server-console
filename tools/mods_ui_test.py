@@ -163,6 +163,59 @@ check(set(core.links_in(mods_dir)) == {"@BM_CAJAN"}, f"客户端模组目录 ({s
 check(set(core.links_in(smods_dir)) == {"@S"}, f"服务端模组目录只放仅服务端 ({sorted(core.links_in(smods_dir))})")
 check(not hasattr(win, "_add_server_mods"), "旧的服务端模组手动链接入口已移除")
 
+# 9) 预设栏改版：去掉添加/删除按钮，改为右键菜单 + Shift/Ctrl 多选 + 双击空白添加
+from PySide6.QtCore import QPointF, QEvent, QItemSelectionModel
+from PySide6.QtGui import QMouseEvent
+from PySide6.QtWidgets import QAbstractItemView
+
+check(not hasattr(win, "btn_del_preset"), "预设栏底部「删除预设」按钮已移除")
+check(win.list_presets.selectionMode() == QAbstractItemView.SelectionMode.ExtendedSelection,
+      "预设表支持 Shift 连选 / Ctrl 多选")
+check(win.list_presets.contextMenuPolicy() == Qt.ContextMenuPolicy.CustomContextMenu
+      and hasattr(win, "_on_preset_context_menu"), "预设表为右键菜单操作")
+check(win._preset_viewport is win.list_presets.viewport(), "已监听预设表空白区域双击")
+
+# 多选：加入「预设丙」后选中两项 → _selected_preset_names 返回两个
+win.store.upsert("预设丙", ["@A"], [])
+win._build_preset_items()
+row_of = {}
+for i in range(win.list_presets.count()):
+    it = win.list_presets.item(i)
+    nm = it.data(Qt.ItemDataRole.UserRole)
+    if nm:
+        row_of[str(nm)] = it
+win.list_presets.clearSelection()
+row_of["预设乙"].setSelected(True)
+row_of["预设丙"].setSelected(True)
+check(win._selected_preset_names() == ["预设乙", "预设丙"],
+      f"多选后能取到所选预设名 ({win._selected_preset_names()})")
+
+# 双击空白处 → 触发添加预设（用桩替代文件对话框）
+called = []
+orig_add = win._add_preset
+win._add_preset = lambda: called.append("add")
+vp = win._preset_viewport
+blank = QPointF(4, max(4, vp.height() - 4))
+check(win.list_presets.itemAt(blank.toPoint()) is None, "所选位置是预设表空白处")
+ev = QMouseEvent(QEvent.Type.MouseButtonDblClick, blank, blank, Qt.MouseButton.LeftButton,
+                 Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+win.eventFilter(vp, ev)
+win._add_preset = orig_add
+check(called == ["add"], "双击预设表空白处触发添加预设")
+
+# 右键批量删除：确认后删除所有所选预设，激活预设切到剩余第一个
+orig_q = window_v2.QMessageBox.question
+window_v2.QMessageBox.question = staticmethod(lambda *a, **k: window_v2.QMessageBox.StandardButton.Yes)
+try:
+    win._delete_presets(["预设乙", "预设丙"])
+finally:
+    window_v2.QMessageBox.question = orig_q
+left = win.store.names()
+check("预设乙" not in left and "预设丙" not in left and "预设甲" in left,
+      f"右键删除所选预设生效 ({left})")
+check(win._selected_preset_name() == "预设甲",
+      f"删除激活预设后自动切到剩余第一个 ({win._selected_preset_name()})")
+
 if failures:
     print("MODS UI TEST FAILED:")
     for f in failures:

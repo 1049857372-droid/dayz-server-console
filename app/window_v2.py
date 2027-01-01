@@ -13,10 +13,11 @@ import webbrowser
 from ctypes import wintypes
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, Qt, QTimer
+from PySide6.QtCore import QItemSelectionModel, QPoint, QSize, Qt, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QAbstractButton,
+    QAbstractItemView,
     QAbstractSlider,
     QApplication,
     QButtonGroup,
@@ -39,7 +40,9 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QRadioButton,
+    QSizePolicy,
     QStackedWidget,
+    QStyledItemDelegate,
     QSystemTrayIcon,
     QTableWidget,
     QTableWidgetItem,
@@ -64,6 +67,8 @@ from .vpp_page_v2 import VppPage
 VERSION_LABEL = "测试版 0.2"
 # 模组页「模组」列宽度（像素）：模组名列固定宽，其余全给备注输入框
 MOD_NAME_COL_W = 250
+# 模组行高度（像素）：固定行高，名字与备注框垂直居中，不会被挤压裁字
+MOD_ROW_H = 34
 
 
 # ---------------------------------------------------------------- 小工具
@@ -95,6 +100,27 @@ def _muted_item(text: str) -> QListWidgetItem:
     except Exception:  # noqa: BLE001
         pass
     return it
+
+
+class _WidgetRowDelegate(QStyledItemDelegate):
+    """内嵌 setItemWidget 的列表行：只画行背景（悬停/选中），不画 item 自带文字。
+
+    QListWidget 在 itemWidget 下方仍会按默认委托绘制 item 文本，而 modRow 背景透明，
+    两层文字叠在一起会变成重影/糊字。这里对带 UserRole 数据的行清空绘制文本；
+    空态占位行（无 UserRole 数据）仍走默认绘制。
+    """
+
+    def paint(self, painter, option, index) -> None:  # noqa: N802
+        if index.data(Qt.ItemDataRole.UserRole) in (None, ""):
+            super().paint(painter, option, index)
+            return
+        from PySide6.QtWidgets import QStyle, QStyleOptionViewItem
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        opt.text = ""
+        w = opt.widget
+        style = w.style() if w is not None else QApplication.style()
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, w)
 
 
 def _btn_icon(b: QPushButton, kind: str, color: str = "") -> QPushButton:
@@ -2793,7 +2819,7 @@ class MapsPage(QWidget):
                 if p not in names:
                     names.append(p)
             if not names:
-                self.list_bound.addItem(_muted_item("（还没有预设：先到「模组管理」点「添加预设」）"))
+                self.list_bound.addItem(_muted_item("（还没有预设：先到「模组管理」双击预设栏空白处添加）"))
             else:
                 for p in names:
                     meta = store.meta(map_name, p) if (store is not None and map_name) else {}
@@ -4619,6 +4645,8 @@ class MainWindow(QMainWindow):
         p.body.addWidget(self.st_state)
         self.st_env = _stat("环境", "—", p)
         self.st_map = _stat("当前地图", "—", p)
+        self.st_map.setWordWrap(True)
+        self.st_map.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.st_profiles = _stat("当前模组配置", "—", p)
         # 长地图名/长文件夹名换行显示完整，不要被省略号截断
         for _lbl in (self.st_map, self.st_profiles):
@@ -4669,7 +4697,8 @@ class MainWindow(QMainWindow):
         * 左侧模组表：当前选中预设的模组清单；每行 = 模组名 + 备注输入框（直接输入即存）。
           右键模组：设为仅服务端 / 取消仅服务端、删除该模组；右键空白：新增模组。
           所有增删改都同步写回预设（presets_v2.json）。
-        * 右侧预设表：点一行选中，左侧模组清单随之更替；底部「添加预设 / 删除预设」。
+        * 右侧预设表：单击选中（左侧模组清单随之更替）；右键删除（Shift 连选 / Ctrl 多选可批量删）；
+          双击空白处或空白处右键 = 添加预设（选 .html）。
         * 左侧底部按钮：「创建链接」（点一下才真正挂载/替换链接）、「拆除全部链接」。
         """
         w = QWidget()
@@ -4684,19 +4713,21 @@ class MainWindow(QMainWindow):
         hdr = QWidget()
         hdr.setObjectName("modColHeader")
         hdr.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        hl = QHBoxLayout(hdr); hl.setContentsMargins(14, 2, 14, 2); hl.setSpacing(10)
+        hl = QHBoxLayout(hdr); hl.setContentsMargins(8, 4, 8, 2); hl.setSpacing(10)
         h_name = QLabel("模组"); h_name.setObjectName("modColHead"); h_name.setFixedWidth(MOD_NAME_COL_W)
         h_note = QLabel("备注（可直接点击输入）"); h_note.setObjectName("modColHead")
         hl.addWidget(h_name); hl.addWidget(h_note, 1)
         p1.body.addWidget(hdr)
 
         self.list_preset = QListWidget(); self.list_preset.setObjectName("modList")
-        self.list_preset.setCursor(Qt.CursorShape.PointingHandCursor)
         self.list_preset.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.list_preset.customContextMenuRequested.connect(self._on_mod_context_menu)
+        self.list_preset.setItemDelegate(_WidgetRowDelegate(self.list_preset))
         try:
             self.list_preset.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             self.list_preset.setTextElideMode(Qt.TextElideMode.ElideRight)
+            self.list_preset.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
+            self.list_preset.setSpacing(0)
         except Exception:
             pass
         p1.body.addWidget(self.list_preset, 1)
@@ -4720,9 +4751,11 @@ class MainWindow(QMainWindow):
 
         # ---- 右侧窄栏：预设表 ----
         right = QVBoxLayout(); right.setSpacing(8)
-        p0 = Panel("预设", "点一行切换左侧模组", icon="layers")
+        p0 = Panel("预设", "单击切换", icon="layers")
         self.list_presets = QListWidget(); self.list_presets.setObjectName("presetList")
         self.list_presets.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.list_presets.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.list_presets.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.list_presets.itemSelectionChanged.connect(self._sync_action_states)
         try:
             self.list_presets.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -4731,17 +4764,19 @@ class MainWindow(QMainWindow):
             pass
         self.list_presets.itemClicked.connect(self._on_preset_clicked)
         self.list_presets.itemDoubleClicked.connect(self._on_preset_dblclicked)
-        self.list_presets.setToolTip("单击选中预设（左侧显示其模组），双击或点「创建链接」挂载")
+        self.list_presets.customContextMenuRequested.connect(self._on_preset_context_menu)
+        # 双击空白处 = 添加预设（QListWidget 对空白区域不发 itemDoubleClicked，装到 viewport 上监听）
+        self._preset_viewport = self.list_presets.viewport()
+        self._preset_viewport.installEventFilter(self)
+        self.list_presets.setToolTip(
+            "单击选中预设（左侧显示其模组）\n双击预设行 = 立即创建链接挂载\n"
+            "双击空白处 / 空白处右键 = 添加预设（选 .html）\n"
+            "Shift 连选、Ctrl 多选后，右键 → 删除所选预设"
+        )
         p0.body.addWidget(self.list_presets, 1)
-        prow = QHBoxLayout(); prow.setSpacing(8)
-        prow.setContentsMargins(0, 8, 0, 0)
-        b_add = _btn("添加预设", "primary"); b_add.clicked.connect(self._add_preset)
-        b_del = _btn("删除预设"); b_del.clicked.connect(self._delete_preset)
-        b_del.setToolTip("删除当前选中的预设（只删预设条目，不动已挂载的模组）")
-        b_add.setFixedHeight(32); b_del.setFixedHeight(32)
-        self.btn_del_preset = b_del
-        prow.addWidget(b_add, 1); prow.addWidget(b_del)
-        p0.body.addLayout(prow)
+        # 预设只是辅助切换栏：给宽度封顶，窗口拉大时额外空间都留给左侧模组表
+        p0.setMinimumWidth(190)
+        p0.setMaximumWidth(230)
         right.addWidget(p0, 1)
         root.addLayout(right, 1)
         return w
@@ -4751,18 +4786,22 @@ class MainWindow(QMainWindow):
         row = QWidget()
         row.setObjectName("modRow")
         row.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        row.setFixedHeight(MOD_ROW_H)
         h = QHBoxLayout(row)
-        h.setContentsMargins(8, 2, 8, 2)
+        h.setContentsMargins(8, 0, 8, 0)
         h.setSpacing(10)
         suffix = "（仅服务端）" if server_only else ""
         full = mod + suffix
         nm = QLabel()
         nm.setObjectName("modNameServer" if server_only else "modName")
-        nm.setFixedWidth(MOD_NAME_COL_W)
+        nm.setFixedSize(MOD_NAME_COL_W, MOD_ROW_H - 4)
+        nm.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        nm.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         try:
             from PySide6.QtGui import QFontMetrics
             fm = QFontMetrics(nm.font())
-            nm.setText(fm.elidedText(full, Qt.TextElideMode.ElideRight, MOD_NAME_COL_W - 6))
+            # 留 8px 余量，避免贴边被裁
+            nm.setText(fm.elidedText(full, Qt.TextElideMode.ElideRight, MOD_NAME_COL_W - 8))
         except Exception:
             nm.setText(full)
         nm.setToolTip(
@@ -4772,9 +4811,11 @@ class MainWindow(QMainWindow):
         ed = QLineEdit(self.mod_notes.get(mod))
         ed.setObjectName("modNoteEdit")
         ed.setPlaceholderText("添加备注：这个模组是什么…")
+        ed.setFixedHeight(MOD_ROW_H - 6)
+        ed.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         ed.editingFinished.connect(lambda m=mod, e=ed: self._save_mod_note(m, e))
-        h.addWidget(nm)
-        h.addWidget(ed, 1)
+        h.addWidget(nm, 0, Qt.AlignmentFlag.AlignVCenter)
+        h.addWidget(ed, 1, Qt.AlignmentFlag.AlignVCenter)
         row.mod_name = mod  # type: ignore[attr-defined]
         row.note_edit = ed  # type: ignore[attr-defined]
         row.name_label = nm  # type: ignore[attr-defined]
@@ -4782,12 +4823,17 @@ class MainWindow(QMainWindow):
 
     def _add_mod_row(self, mod: str, server_only: bool) -> None:
         row = self._make_mod_row(mod, server_only)
+        # item 文本保留（导出/测试读取用）；文字不实际绘制，见 _WidgetRowDelegate
         item = QListWidgetItem(mod + ("（仅服务端）" if server_only else ""))
         item.setData(Qt.ItemDataRole.UserRole, mod)
         item.setData(Qt.ItemDataRole.UserRole + 1, bool(server_only))
         if server_only:
             item.setForeground(T_qcolor(T.INFO))
-        item.setSizeHint(row.sizeHint())
+        try:
+            vw = max(120, self.list_preset.viewport().width() - 2)
+        except Exception:
+            vw = 0
+        item.setSizeHint(QSize(vw, MOD_ROW_H + 2))
         self.list_preset.addItem(item)
         self.list_preset.setItemWidget(item, row)
 
@@ -5058,7 +5104,7 @@ class MainWindow(QMainWindow):
             cnt = client_n + server_n
             is_linked = nm == linked
             it = QListWidgetItem(
-                f"{'●' if is_linked else '○'}  {nm}  ·  {cnt} 个 · {'已链接' if is_linked else '未链接'}"
+                f"{'●' if is_linked else '○'} {nm} · {cnt} 个"
             )
             it.setData(Qt.ItemDataRole.UserRole, nm)
             it.setToolTip(
@@ -5073,7 +5119,7 @@ class MainWindow(QMainWindow):
         if sel_item is not None:
             self.list_presets.setCurrentItem(sel_item)
         if not names:
-            self.list_presets.addItem(_muted_item("（还没有预设，点下方「添加预设」）"))
+            self.list_presets.addItem(_muted_item("（还没有预设：双击空白处添加 .html 预设）"))
         self.list_presets.blockSignals(False)
 
     def _linked_preset_name(self) -> str:
@@ -5149,7 +5195,8 @@ class MainWindow(QMainWindow):
         """
         if item is None:
             return
-        self.list_presets.setCurrentItem(item)
+        if self.list_presets.currentItem() is not item:
+            self.list_presets.setCurrentItem(item, QItemSelectionModel.SelectionFlag.NoUpdate)
         name = item.data(Qt.ItemDataRole.UserRole) or item.text()
         name = str(name or "").strip()
         p = self.store.get(name)
@@ -5167,6 +5214,58 @@ class MainWindow(QMainWindow):
             self.log(f"已选中预设「{name}」（{n} 个模组，已链接）", "dim")
         else:
             self.log(f"已选中预设「{name}」：{n} 个模组（未链接），点「创建链接」挂载", "info")
+
+    def _selected_preset_names(self) -> list[str]:
+        """预设表里当前选中的所有预设名（按列表顺序；占位行无 UserRole 会被忽略）。"""
+        names: list[str] = []
+        for it in self.list_presets.selectedItems():
+            nm = it.data(Qt.ItemDataRole.UserRole)
+            if nm:
+                names.append(str(nm))
+        return names
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        """预设表 viewport：双击空白区域 = 添加预设（itemDoubleClicked 不会为空白处发出）。"""
+        if obj is getattr(self, "_preset_viewport", None):
+            try:
+                from PySide6.QtCore import QEvent
+                if event.type() == QEvent.Type.MouseButtonDblClick:
+                    pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+                    if self.list_presets.itemAt(pos) is None:
+                        self._add_preset()
+                        return True
+            except Exception:  # noqa: BLE001
+                pass
+        return super().eventFilter(obj, event)
+
+    def _on_preset_context_menu(self, pos) -> None:
+        """预设表右键：点上 = 删除（可 Shift 连选 / Ctrl 多选后批量删除）；点空白 = 添加预设。"""
+        from PySide6.QtWidgets import QMenu
+        item = self.list_presets.itemAt(pos)
+        menu = QMenu(self)
+        if item is None or not (item.data(Qt.ItemDataRole.UserRole)):
+            act_add = menu.addAction("添加预设…（选择 .html）")
+            act_add.setToolTip("双击空白处也可以添加预设")
+            chosen = menu.exec(self.list_presets.viewport().mapToGlobal(pos))
+            if chosen is act_add:
+                self._add_preset()
+            return
+        # 右键点在未选中的行上：先只选中这一行，避免误删其它已选预设
+        if not item.isSelected():
+            self.list_presets.clearSelection()
+            item.setSelected(True)
+            self._on_preset_clicked(item)
+        names = self._selected_preset_names()
+        if not names:
+            return
+        if len(names) > 1:
+            act_del = menu.addAction(f"删除所选 {len(names)} 个预设…")
+        else:
+            act_del = menu.addAction(f"删除预设「{names[0]}」…")
+        act_del.setToolTip("只删预设条目，不动模组文件，也不拆已建链接")
+        chosen = menu.exec(self.list_presets.viewport().mapToGlobal(pos))
+        if chosen is act_del:
+            self._delete_presets(names)
 
     def _on_preset_dblclicked(self, item) -> None:
         """双击预设行 = 选中并直接挂载（等同点「创建链接」）。"""
@@ -5194,7 +5293,7 @@ class MainWindow(QMainWindow):
         name = self._selected_preset_name()
         p = self.store.get(name) if name else None
         if not p:
-            self.list_preset.addItem(_muted_item("（无预设：点右侧「添加预设」选一个 .html）"))
+            self.list_preset.addItem(_muted_item("（无预设：双击右侧空白处添加一个 .html 预设）"))
         else:
             rows = self._preset_mod_rows(p)
             if not rows:
@@ -5211,8 +5310,6 @@ class MainWindow(QMainWindow):
             links_n = len(core.links_in(self.ws.mods_dir)) if ws_ok else 0
             if hasattr(self, "btn_link"):
                 self.btn_link.setEnabled(ws_ok and preset_ok)
-            if hasattr(self, "btn_del_preset"):
-                self.btn_del_preset.setEnabled(ws_ok and preset_ok)
             if hasattr(self, "btn_unmount"):
                 slinks = len(core.links_in(self.ws.server_mods_dir)) if ws_ok else 0
                 self.btn_unmount.setEnabled(ws_ok and (links_n + slinks) > 0)
@@ -5240,7 +5337,9 @@ class MainWindow(QMainWindow):
         _set(self.st_env, "完整" if self.ws.valid else "待配置")
         cur_map = core.map_template(self.ws)
         # 显示完整地图名（含 dayzOffline. 前缀），面板窄时自动换行，不截断
-        _set(self.st_map, cur_map or "—",
+        # 「dayzOffline.chernarusplus」在窄栏放不下：在 . 后插零宽空格让它按段换行，完整不截断
+        map_show = cur_map.replace(".", ".\u200b") if cur_map else "—"
+        _set(self.st_map, map_show,
              f"{cur_map}\n{core.map_dir(self.ws)}" if cur_map else str(core.map_dir(self.ws)))
         _set(self.st_profiles, self.ws.profiles_dir.name or str(self.ws.profiles_dir),
              str(self.ws.profiles_dir))
@@ -5320,19 +5419,35 @@ class MainWindow(QMainWindow):
         self.settings.set("active_preset", np.name); self.settings.save()
         self._refresh(); self.log(f"已保存预设：{np.name}", "ok")
 
-    def _delete_preset(self) -> None:
-        name = self._selected_preset_name()
-        if not name:
+    def _delete_presets(self, names: list[str]) -> None:
+        """删除一个或多个预设（右键菜单入口；只删预设条目，不动模组文件、不拆链接）。"""
+        names = [n for n in dict.fromkeys(str(x) for x in names if x)]
+        if not names:
             return
-        if QMessageBox.question(self, "删除预设", f"删除「{name}」？（不动模组文件，也不拆已建链接）") != QMessageBox.StandardButton.Yes:
+        if len(names) == 1:
+            msg = f"删除预设「{names[0]}」？（不动模组文件，也不拆已建链接）"
+        else:
+            shown = "、".join(f"「{n}」" for n in names[:6]) + ("…" if len(names) > 6 else "")
+            msg = f"删除所选 {len(names)} 个预设：{shown}\n（不动模组文件，也不拆已建链接）"
+        if QMessageBox.question(self, "删除预设", msg) != QMessageBox.StandardButton.Yes:
             return
-        self.store.delete(name)
-        if str(self.settings.get("active_preset", "") or "") == name:
-            self.settings.set("active_preset", "")
-        if self._linked_preset_name() == name:
+        for n in names:
+            self.store.delete(n)
+        dead = set(names)
+        if str(self.settings.get("active_preset", "") or "") in dead:
+            remain = self.store.names()
+            self.settings.set("active_preset", remain[0] if remain else "")
+        if self._linked_preset_name() in dead:
             self.settings.set("linked_preset", "")
         self.settings.save()
+        self.log("已删除预设：" + "、".join(names), "ok")
         self._refresh()
+
+    def _delete_preset(self) -> None:
+        """兼容旧调用：删除当前选中的预设。"""
+        name = self._selected_preset_name()
+        if name:
+            self._delete_presets([name])
 
     def _add_preset(self) -> None:
         """「添加预设」：选 .html → 在模组源比对定位 → 预览确认 → 长期保存进预设表。
