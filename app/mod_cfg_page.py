@@ -1395,10 +1395,27 @@ class ModCfgPage(QWidget):
             active = store.modcfg_active(exp)
             bound = store.modcfg_bound_presets(exp)
             applied = store.modcfg_applied(exp)
+            exp_ready = bool(exp is not None and exp.is_dir())
+            # ★ 模组配置目录还没生成（如 ExpansionMod 首次启动服务端才建）时，模组配置侧
+            #   没有任何备份清单，但地图侧已经绑定并激活了预设：当前绑定预设沿用地图配置的，
+            #   避免同一绑定在模组配置页显示成「未绑定」。
+            fallback = ""
+            if not active and not exp_ready:
+                try:
+                    mn = core.map_template(self.win.ws) or ""
+                    ms = getattr(self, "_mission_dir", None)
+                    if mn:
+                        m_act = store.active_preset(mn, ms)
+                        if m_act and store.has_preset(mn, m_act, ms):
+                            fallback = m_act
+                except Exception:  # noqa: BLE001
+                    fallback = ""
+            shown = active or fallback
             self.lbl_snap.setText(
-                f"● 当前绑定预设：{active}" if active else "● 当前绑定预设：未绑定")
-            tips = ["已绑定预设：" + ("、".join(bound) if bound else "无")]
-            if exp is not None and exp.is_dir():
+                f"● 当前绑定预设：{shown}" if shown else "● 当前绑定预设：未绑定")
+            bound_show = bound or ([fallback] if fallback else [])
+            tips = ["已绑定预设：" + ("、".join(bound_show) if bound_show else "无")]
+            if exp_ready:
                 tips.append(f"模组配置：{exp}")
                 tips.append(f"备份目录：{Path(exp) / snapshots.BACKUP_DIR_NAME}")
                 if active:
@@ -1409,11 +1426,15 @@ class ModCfgPage(QWidget):
                     tips.append(f"磁盘配置相对原版已修改 {d.get('count', 0)} 个文件：\n"
                                 + snapshots.diff_text(d))
             else:
-                tips.append("当前模组配置目录不存在")
-            if not bound:
+                tips.append("当前模组配置目录不存在" + (f"：{exp}" if exp is not None else ""))
+                if fallback:
+                    tips.append(
+                        f"当前绑定预设「{fallback}」沿用地图配置的绑定（模组配置目录尚未生成）；"
+                        "首次启动服务端 / 保存模组配置生成 ExpansionMod 目录后会自动补登记模组配置备份")
+            if not bound and not fallback:
                 tips.append("保存模组配置时会自动登记原版备份并绑定预设")
             self.lbl_snap.setToolTip("\n".join(tips))
-            can = bool(active and exp is not None and exp.is_dir())
+            can = bool(active and exp_ready)
             self.btn_switch.setEnabled(can)
             if can:
                 self.btn_switch.setToolTip(
@@ -1422,6 +1443,10 @@ class ModCfgPage(QWidget):
                     "· 该预设改过的文件 → 用它的备份替换；\n"
                     "· 没改过的文件 → 复原为原版；\n"
                     "· 地图配置与模组配置一起切换（服务器运行中不可切换）。")
+            elif fallback:
+                self.btn_switch.setToolTip(
+                    f"模组配置目录尚未生成（{exp if exp is not None else '未设置'}）：还没有可切换的模组配置备份；\n"
+                    "首次启动服务端 / 保存模组配置生成 ExpansionMod 目录后会自动补登记。")
             else:
                 self.btn_switch.setToolTip(
                     "当前没有绑定预设（先在「模组管理」挂载预设 / 「更换地图」绑定预设）")

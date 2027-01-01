@@ -617,6 +617,20 @@ def test_ui():
             win.page_modcfg.bind(win.ws)
             check("当前绑定预设" in win.page_modcfg.lbl_snap.text(), "模组配置页顶部有当前绑定预设栏")
             check(win.page_modcfg.btn_switch.isEnabled(), "绑定后 模组配置页「切换至当前预设」可用")
+            # 模组配置目录还没生成（如 ExpansionMod 首次启动服务端才建）时：
+            # 模组配置页不能显示「未绑定」，当前绑定预设要沿用地图配置的绑定（预设甲）
+            _orig_exp = win.page_modcfg._exp_dir
+            win.page_modcfg._exp_dir = srv / "A_Profiles" / "ExpansionMod_不存在"
+            win.page_modcfg.refresh_snapshot_label()
+            check("预设甲" in win.page_modcfg.lbl_snap.text()
+                  and "未绑定" not in win.page_modcfg.lbl_snap.text(),
+                  f"模组配置目录未生成时当前绑定预设沿用地图配置 ({win.page_modcfg.lbl_snap.text()})")
+            check("沿用地图配置" in win.page_modcfg.lbl_snap.toolTip()
+                  and not win.page_modcfg.btn_switch.isEnabled(),
+                  "模组配置目录未生成：悬停提示沿用地图绑定，切换按钮置灰")
+            win.page_modcfg._exp_dir = _orig_exp
+            win.page_modcfg.refresh_snapshot_label()
+            check(win.page_modcfg.btn_switch.isEnabled(), "模组配置目录存在时恢复正常显示与按钮")
 
             # 手动切换：点按钮 → 磁盘切到 预设甲的备份（此时=原版）→ applied=预设甲
             check(win.switch_to_current_preset("map"),
