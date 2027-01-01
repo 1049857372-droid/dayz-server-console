@@ -48,20 +48,15 @@ def test_internal_mode():
         # 模组源探测（优先 DayZ/!Workshop）
         assert core.detect_mod_repo(srv) == repo
 
-        # 预设 + 挂载：★ 服务端模组不再走预设，只挂客户端模组
+        # 预设 + 挂载：客户端模组进模组目录，「仅服务端」(server_mods) 进服务端模组目录
         store = core.PresetStore(data)
         store.upsert("主预设", ["BMWP", "@EXP"], ["@ServerOnly"])
         r = core.apply_preset(ws, repo, store.get("主预设"))
         assert set(core.links_in(ws.mods_dir)) == {"@BMWP", "@EXP"}, r.summary()
-        assert core.links_in(ws.server_mods_dir) == {}, "预设的 server_mods 不应再挂到服务端目录"
+        assert set(core.list_server_links(ws)) == {"@ServerOnly"}, "预设的「仅服务端」模组应挂到服务端模组目录"
         assert not r.errors, r.errors
 
-        # 服务端模组：纯手动加/删链接
-        ra = core.add_server_links(ws, repo, ["@ServerOnly"])
-        assert set(core.list_server_links(ws)) == {"@ServerOnly"}, ra.summary()
-        assert not ra.errors, ra.errors
-
-        # 启动参数：独立模式未准备任务前不应有 -mission
+        # 启动参数：独立模式未准备任务前不应有 -mission；客户端与仅服务端分开传
         cmd = core.build_server_cmd(ws, "2302")
         assert not any("-mission" in x.lower() for x in cmd), cmd
         assert any(x.startswith("-mod=") for x in cmd)
@@ -69,14 +64,20 @@ def test_internal_mode():
         assert any(x.startswith("-config=") for x in cmd)
         assert any(x.startswith("-profiles=") for x in cmd)
 
-        # 切预设：客户端目录移除旧的建新的；手动服务端链接必须保留
-        store.upsert("备用", ["@CF"], [])
-        r2 = core.apply_preset(ws, repo, store.get("备用"), server_extras=core.list_server_links(ws))
+        # 切预设：客户端目录移除旧的建新的；新预设自己的「仅服务端」照旧挂服务端目录
+        store.upsert("备用", ["@CF"], ["@ServerOnly"])
+        r2 = core.apply_preset(ws, repo, store.get("备用"))
         assert set(core.links_in(ws.mods_dir)) == {"@CF"}
-        assert set(core.list_server_links(ws)) == {"@ServerOnly"}, "切预设不能删手动服务端模组"
+        assert set(core.list_server_links(ws)) == {"@ServerOnly"}, "新预设的仅服务端模组应保留"
         assert len(r2.removed) >= 2, r2.summary()
+        # 预设没标仅服务端 → 服务端目录里的旧链接随之清掉
+        store.upsert("备用", ["@CF"], [])
+        core.apply_preset(ws, repo, store.get("备用"))
+        assert core.list_server_links(ws) == [], "预设不再有仅服务端模组时服务端链接应清空"
 
-        # 手动删除服务端链接
+        # 手动删除服务端链接（旧接口保留）
+        core.add_server_links(ws, repo, ["@ServerOnly"])
+        assert set(core.list_server_links(ws)) == {"@ServerOnly"}
         core.remove_server_links(ws, ["@ServerOnly"])
         assert core.list_server_links(ws) == []
 
@@ -166,12 +167,11 @@ def test_server_mode():
         # 服务器模式不复制任务
         r = core.copy_server_missions_to_workspace(ws)
         assert not r.created
-        # 挂载：客户端预设模组 + 手动服务端模组 合并到根目录，不被互相删除
+        # 挂载：客户端预设模组 + 仅服务端模组 合并到根目录（同一目录，走一个 -mod=）
         store = core.PresetStore(data)
-        store.upsert("主预设", ["@BMWP"], [])
-        core.add_server_links(ws, repo, ["@ServerOnly"])  # 服务端模组纯手动
-        ar = core.apply_preset(ws, repo, store.get("主预设"), server_extras=core.list_server_links(ws))
-        assert set(core.links_in(srv)) == {"@BMWP", "@ServerOnly"}, ar.summary()
+        store.upsert("主预设", ["@BMWP"], ["@ServerOnly"])
+        ar = core.apply_preset(ws, repo, store.get("主预设"))
+        assert set(core.links_in(srv)) >= {"@BMWP", "@ServerOnly"}, ar.summary()
         assert not ar.errors, ar.errors
         # 启动参数：全部走 -mod=，没有 -serverMod=，且无 -mission
         cmd = core.build_server_cmd(ws, "2302")
@@ -308,6 +308,103 @@ def test_server_links_direct_paths():
     print("[PASS] server mods: direct arbitrary folder links (auto @ prefix, kept/missing/remove)")
 
 
+def test_custom_mod_repo():
+    """自定义模组源（选填）：主源找不到的本地模组（BM CAJAN Local @BM_CAJAN）去自定义源按同名找。"""
+    with tempfile.TemporaryDirectory(prefix="dzc_cust_") as t:
+        s, data, srv, repo = make_env(Path(t))
+        custom = Path(t) / "自定义模组"
+        (custom / "@BM_CAJAN").mkdir(parents=True)
+        (custom / "@OnlyCustom").mkdir()
+        # 主源里也放一个同名的 @BM_CAJAN → 主源优先
+        (repo / "@BM_CAJAN").mkdir()
+        s.set("mod_repo", str(repo))
+        assert [p for p in core.mod_repos(s)] == [repo], "未填自定义源时只有主源"
+        s.set("mod_repo_custom", str(custom))
+        repos = core.mod_repos(s)
+        assert repos == [repo, custom], repos
+        s.set("mod_repo_custom", str(repo))
+        assert core.mod_repos(s) == [repo], "自定义源与主源相同不重复追加"
+
+        html = Path(t) / "p.html"
+        html.write_text(
+            '<html><head><meta name="dayz:PresetName" content="测试"/></head><body>'
+            '<tr data-type="ModContainer"><td data-type="DisplayName">VPP</td>'
+            '<td><span class="from-steam">Steam</span></td>'
+            '<td><a href="filedetails/?id=2967825594">x</a></td></tr>'
+            '<tr data-type="ModContainer"><td data-type="DisplayName">BM CAJAN</td>'
+            '<td><span class="from-local">Local</span></td>'
+            '<td><span class="whups" data-type="Link" data-meta="local:BM CAJAN|@BM_CAJAN|" /></td></tr>'
+            '</body></html>', encoding="utf-8")
+        (repo / "@VPP").mkdir()
+        r_no = core.resolve_html_preset(html, repo)
+        by_name = {e.name: e for e in r_no.entries}
+        assert by_name["VPP"].resolved == "@VPP"
+        # 主源有同名 @BM_CAJAN → 命中主源
+        assert by_name["BM CAJAN"].resolved == "@BM_CAJAN"
+        assert Path(by_name["BM CAJAN"].resolved_from) == repo
+
+        # 主源没有 @BM_CAJAN 时 → 去自定义源找到（用户场景：BM CAJAN Local 在主源找不到）
+        shutil.rmtree(repo / "@BM_CAJAN")
+        r_yes = core.resolve_html_preset(html, repo, [custom])
+        by2 = {e.name: e for e in r_yes.entries}
+        assert by2["BM CAJAN"].resolved == "@BM_CAJAN", by2["BM CAJAN"]
+        assert Path(by2["BM CAJAN"].resolved_from) == custom, "应标记来自自定义模组源"
+        assert Path(by2["VPP"].resolved_from) == repo
+        assert not r_yes.missing, [e.name for e in r_yes.missing]
+
+        # 挂载：预设里 @BM_CAJAN 只在自定义源 → apply_preset 传 [主源, 自定义源] 能链接
+        s.set("workspace_mode", core.MODE_INTERNAL)
+        ws = core.build_workspace(s)
+        store = core.PresetStore(data)
+        store.upsert("测试", ["@VPP", "@BM_CAJAN"], [])
+        ws.ensure_dirs()
+        rr = core.apply_preset(ws, repos, store.get("测试"))
+        assert not rr.errors, rr.summary()
+        assert {"@VPP", "@BM_CAJAN"} <= set(core.links_in(ws.mods_dir)), rr.summary()
+        assert core._same_dir(core.link_target_real(ws.mods_dir / "@BM_CAJAN"), custom / "@BM_CAJAN")
+
+        # import_html 也支持 extra_repos
+        p = store.import_html(html, name="导入自定义", repo=repo, extra_repos=[custom])
+        assert "@BM_CAJAN" in p.normalized_mods(), p.normalized_mods()
+    print("[PASS] custom mod repo: optional fallback by folder name + mount from custom repo")
+
+
+def test_server_only_in_mods_and_notes():
+    """预设「仅服务端」模组 + 模组备注存储。"""
+    with tempfile.TemporaryDirectory(prefix="dzc_sonly_") as t:
+        s, data, srv, repo = make_env(Path(t))
+        s.set("workspace_mode", core.MODE_INTERNAL)
+        ws = core.build_workspace(s)
+        ws.ensure_dirs()
+        store = core.PresetStore(data)
+        # @ServerOnly 同时出现在 mods 与 server_mods → 只算仅服务端，不进客户端目录
+        store.upsert("甲", ["@BMWP", "@ServerOnly"], ["@ServerOnly", "@EXP"], note="有备注的预设")
+        r = core.apply_preset(ws, repo, store.get("甲"))
+        assert not r.errors, r.summary()
+        assert set(core.links_in(ws.mods_dir)) == {"@BMWP"}, "仅服务端模组不能进客户端模组目录"
+        assert set(core.list_server_links(ws)) == {"@ServerOnly", "@EXP"}, "仅服务端模组挂服务端目录"
+        cmd = core.build_server_cmd(ws, "2302")
+        mod_arg = [x for x in cmd if x.startswith("-mod=")][0]
+        smod_arg = [x for x in cmd if x.startswith("-serverMod=")][0]
+        assert "@BMWP" in mod_arg and "@ServerOnly" not in mod_arg, mod_arg
+        assert "@ServerOnly" in smod_arg and "@EXP" in smod_arg, smod_arg
+        # 备注：upsert 不传 note 时保留原备注
+        p = store.upsert("甲", ["@BMWP"], ["@ServerOnly", "@EXP"])
+        assert p.note == "有备注的预设", p.note
+
+        # 模组备注表
+        notes = core.ModNoteStore(data)
+        assert notes.get("@BMWP") == ""
+        notes.set("@BMWP", "电池与武器模组")
+        notes.set("@EXP", "  ")
+        assert notes.get("@EXP") == "", "空白备注不保存"
+        notes2 = core.ModNoteStore(data)
+        assert notes2.get("@BMWP") == "电池与武器模组", notes2.notes
+        notes2.set("@BMWP", "")
+        assert core.ModNoteStore(data).get("@BMWP") == "", "清空备注要持久化"
+    print("[PASS] server-only mods in preset + mod note store")
+
+
 if __name__ == "__main__":
     test_internal_mode()
     test_internal_missing_mission_task()
@@ -318,4 +415,6 @@ if __name__ == "__main__":
     test_builtin_cfg_template()
     test_preset_import()
     test_server_links_direct_paths()
+    test_custom_mod_repo()
+    test_server_only_in_mods_and_notes()
     print("ALL CORE V2 TESTS PASSED")

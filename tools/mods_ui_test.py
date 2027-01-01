@@ -1,0 +1,171 @@
+"""回归：模组管理页改版 —— 仅服务端右键合并 / 备注栏 / 右键新增删除 / 自定义模组源设置。"""
+import json
+import os
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
+from app import core, window_v2
+
+app = QApplication([])
+tmp = Path(tempfile.mkdtemp(prefix="dzc_mods_ui_"))
+data = tmp / "data"; data.mkdir()
+srv = tmp / "DayZServer"; srv.mkdir()
+(srv / core.SERVER_EXE_NAME).write_text("exe", encoding="utf-8")
+(srv / "serverDZ.cfg").write_text(
+    'hostname = "t";\nclass Missions {\n    template="dayzOffline.chernarusplus";\n};\n',
+    encoding="utf-8",
+)
+(srv / "mpmissions" / "dayzOffline.chernarusplus" / "db").mkdir(parents=True)
+repo = tmp / "repo"; repo.mkdir()
+for m in ("@A", "@B", "@S"):
+    (repo / m / "addons").mkdir(parents=True)
+custom = tmp / "自定义模组"; custom.mkdir()
+(custom / "@BM_CAJAN" / "addons").mkdir(parents=True)
+work = tmp / "work"
+
+failures = []
+
+
+def check(cond, msg):
+    print(("[OK] " if cond else "[FAIL] ") + msg)
+    if not cond:
+        failures.append(msg)
+
+
+(data / "console_v2.json").write_text(json.dumps({
+    "server_root": str(srv), "workspace_mode": "internal", "mod_repo": str(repo),
+    "mod_repo_custom": str(custom), "port": "2302", "work_dir": str(work),
+    "active_preset": "预设甲",
+}), encoding="utf-8")
+store = core.PresetStore(data)
+store.upsert("预设甲", ["@A", "@B"], [])
+store.upsert("预设乙", ["@B"], ["@S"])
+
+win = window_v2.MainWindow(data)
+win._refresh()
+win._refresh_preset()
+
+# 1) 首次设置向导：有「自定义模组源（选填）」输入框，默认空也能通过
+wiz = window_v2.ModeWizard(core.Settings(data), win)
+check(hasattr(wiz, "ed_repo_custom") and hasattr(wiz, "lbl_repo_custom_found"),
+      "首次设置向导有自定义模组源输入框与提示标签")
+wiz.ed_repo_custom.setText(str(custom))
+wiz._check_repo_custom()
+check("自定义模组源" in wiz.lbl_repo_custom_found.text() and "1 个 @ 模组" in wiz.lbl_repo_custom_found.text(),
+      f"自定义模组源填写后显示识别结果 ({wiz.lbl_repo_custom_found.text()})")
+wiz.ed_repo_custom.setText("")
+wiz._check_repo_custom()
+check("选填" in wiz.lbl_repo_custom_found.text(), "自定义模组源留空也可以（提示选填）")
+wiz.deleteLater()
+check("mod_repo_custom" in core.Settings.defaults(), "设置默认项含 mod_repo_custom")
+check(core.Settings(data).get("mod_repo_custom") == str(custom), "设置已保存自定义模组源")
+
+# 2) 界面结构：服务端模组面板已删、下一步提示框已删、模组页右侧是预设
+check(not hasattr(win, "list_server"), "服务端模组面板已删除（无 list_server）")
+check(not hasattr(win, "guide") and not hasattr(win, "guide_sub"), "左下「下一步」提示框已删除")
+check(hasattr(win, "list_preset") and hasattr(win, "list_presets"), "模组表与预设表都在")
+check(win.repos == [repo, custom] and win.repo_custom == custom,
+      f"主模组源 + 自定义模组源都生效 ({win.repos})")
+
+# 3) 模组表：每行是「模组名 + 备注输入框」；仅服务端显示（仅服务端）且变色
+items = [win.list_preset.item(i) for i in range(win.list_preset.count())]
+check([it.text() for it in items] == ["@A", "@B"], f"预设甲模组表 2 行 ({[it.text() for it in items]})")
+row0 = win.list_preset.itemWidget(items[0])
+check(row0 is not None and hasattr(row0, "note_edit") and hasattr(row0, "name_label"),
+      "模组行带备注输入框（modNoteEdit）")
+win._on_preset_clicked(win.list_presets.item(0))
+win._refresh_preset()
+# 切到预设乙（@B + 仅服务端 @S）
+for i in range(win.list_presets.count()):
+    it = win.list_presets.item(i)
+    if it.data(Qt.ItemDataRole.UserRole) == "预设乙":
+        win._on_preset_clicked(it)
+        break
+win._refresh_preset()
+texts = [win.list_preset.item(i).text() for i in range(win.list_preset.count())]
+check(texts == ["@B", "@S（仅服务端）"], f"仅服务端模组带括号标注 ({texts})")
+it_s = win.list_preset.item(1)
+from app import theme_v2 as T
+check(it_s.foreground().color().name().lower() == T.INFO.lower(), "仅服务端行颜色用 INFO 强调色")
+row_s = win.list_preset.itemWidget(it_s)
+check(row_s.name_label.objectName() == "modNameServer", "仅服务端模组名标签用 modNameServer 样式")
+
+# 4) 右键切换「仅服务端」→ 同步写回预设（presets_v2.json）
+win._toggle_server_only("@B")
+p_b = core.PresetStore(data).get("预设乙")
+check("@B" in p_b.normalized_server_mods() and "@B" not in p_b.normalized_mods(),
+      f"右键设为仅服务端已同步预设 ({p_b.normalized_mods()} / {p_b.normalized_server_mods()})")
+check(win.list_preset.item(1).text() == "@B（仅服务端）", "设为仅服务端后列表标注更新")
+win._toggle_server_only("@B")
+p_b = core.PresetStore(data).get("预设乙")
+check("@B" in p_b.normalized_mods() and "@B" not in p_b.normalized_server_mods(),
+      "再次切换取消仅服务端并同步预设")
+
+# 5) 右键删除模组 → 同步写回预设
+win._remove_mod_from_preset("@B")
+p_b = core.PresetStore(data).get("预设乙")
+check(p_b.normalized_mods() == [] and p_b.normalized_server_mods() == ["@S"],
+      f"删除模组同步预设 ({p_b.normalized_mods()} / {p_b.normalized_server_mods()})")
+check([win.list_preset.item(i).text() for i in range(win.list_preset.count())] == ["@S（仅服务端）"],
+      "删除后列表只剩仅服务端模组")
+
+# 6) 备注：输入 → 保存到 data/mod_notes.json → 重新加载仍有
+row = win.list_preset.itemWidget(win.list_preset.item(0))
+row.note_edit.setText("只给服务端用的测试模组")
+win._save_mod_note("@S", row.note_edit)
+check(core.ModNoteStore(data).get("@S") == "只给服务端用的测试模组", "备注写入 mod_notes.json")
+win._refresh_preset()
+row2 = win.list_preset.itemWidget(win.list_preset.item(0))
+check(row2.note_edit.text() == "只给服务端用的测试模组", "刷新后备注仍在输入框里")
+
+# 7) 空白处右键「新增模组」：只接受在模组源 / 自定义模组源里的路径
+dlg = window_v2.AddModsDialog([repo, custom], ["@B"], win)
+names = [dlg.list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(dlg.list.count())]
+check("@BM_CAJAN" in names and "@A" in names and "@B" not in names,
+      f"新增对话框列出两个源里未加入的模组 ({names})")
+check(dlg._source_of(custom / "@BM_CAJAN") == custom, "自定义模组源里的文件夹判定为源内")
+check(dlg._source_of(repo / "@A") == repo, "主模组源里的文件夹判定为源内")
+outside = tmp / "源外模组" / "@Out"; outside.mkdir(parents=True)
+check(dlg._source_of(outside) is None, "源外文件夹判定为不在模组源（会弹窗提醒）")
+for i in range(dlg.list.count()):
+    it = dlg.list.item(i)
+    if it.data(Qt.ItemDataRole.UserRole) == "@BM_CAJAN":
+        it.setCheckState(Qt.CheckState.Checked)
+check(dlg.chosen() == ["@BM_CAJAN"], f"勾选后返回所选模组 ({dlg.chosen()})")
+dlg.deleteLater()
+
+# 新增接口本身（对话框 exec 由人点，这里验证同步逻辑：把勾选结果写回预设）
+win._add_mods_to_current(["@BM_CAJAN"])
+p_b = core.PresetStore(data).get("预设乙")
+check("@BM_CAJAN" in p_b.normalized_mods(), "新增模组同步写回预设")
+check("@BM_CAJAN（仅服务端）" not in [win.list_preset.item(i).text() for i in range(win.list_preset.count())],
+      "新增的客户端模组不带仅服务端标注")
+
+# 8) 创建链接：客户端进 A_Mods，仅服务端进 A_ServerMods
+win._link_preset()
+for _ in range(240):
+    app.processEvents()
+    if win._linked_preset_name() == "预设乙":
+        break
+    time.sleep(0.05)
+check(win._linked_preset_name() == "预设乙", f"创建链接完成 ({win._linked_preset_name()})")
+mods_dir = win.ws.mods_dir
+smods_dir = win.ws.server_mods_dir
+check(set(core.links_in(mods_dir)) == {"@BM_CAJAN"}, f"客户端模组目录 ({sorted(core.links_in(mods_dir))})")
+check(set(core.links_in(smods_dir)) == {"@S"}, f"服务端模组目录只放仅服务端 ({sorted(core.links_in(smods_dir))})")
+check(not hasattr(win, "_add_server_mods"), "旧的服务端模组手动链接入口已移除")
+
+if failures:
+    print("MODS UI TEST FAILED:")
+    for f in failures:
+        print(" -", f)
+    sys.exit(1)
+print("MODS UI TESTS PASSED")

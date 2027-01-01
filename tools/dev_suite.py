@@ -33,7 +33,7 @@ DEFAULT_TESTS = [
     "mod_extract_test.py", "modcfg_exp_test.py", "progress_overflow_test.py",
     "spawn_test.py", "steam_detect_test.py", "vehicle_event_test.py", "vpp_page_test.py", "vpp_test.py",
     "snapshot_test.py", "exp_install_test.py", "animal_event_test.py", "zombie_event_test.py",
-    "tray_test.py", "preset_detail_test.py",
+    "tray_test.py", "preset_detail_test.py", "mods_ui_test.py",
 ]
 
 

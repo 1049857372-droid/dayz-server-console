@@ -62,6 +62,8 @@ from .vpp_page_v2 import VppPage
 
 # 版本标识（界面显示用；打包与说明同步此值）
 VERSION_LABEL = "测试版 0.2"
+# 模组页「模组」列宽度（像素）：模组名列固定宽，其余全给备注输入框
+MOD_NAME_COL_W = 250
 
 
 # ---------------------------------------------------------------- 小工具
@@ -562,7 +564,7 @@ class ModeWizard(QDialog):
             "① 选择服务器目录 —— 自动从 Steam 识别 DayZ 服务器目录（不对可手动改）\n"
             "② 选择工作模式 —— 独立管理 or 直接用服务器文件（含各自的优缺点）\n"
             "③ 部署工作文件夹 —— 选独立模式时，软件目录内自动生成模组/任务文件夹，serverDZ.cfg 直接放根目录\n"
-            "④ 模组源 —— 自动从 Steam 识别 !Workshop 模组目录（不对可手动改）\n"
+            "④ 模组源 —— 自动从 Steam 识别 !Workshop 模组目录（不对可手动改）；可选填自定义模组源\n"
             "⑤ 完成 —— 确认设置，之后加载预设即可一键启动"
         )
         steps.setObjectName("wizardStepList")
@@ -823,6 +825,36 @@ class ModeWizard(QDialog):
         note.setObjectName("hintText")
         note.setWordWrap(True)
         v.addWidget(note)
+
+        # ---- 自定义模组源（选填）：主模组源里找不到的模组来这里按同名文件夹找 ----
+        t2 = QLabel("自定义模组源（选填）")
+        t2.setObjectName("sectionTitle")
+        v.addWidget(t2)
+        d2 = QLabel(
+            "选填，不选也可以。预设里标为 Local 的本地模组（例如 @BM_CAJAN）或主模组源里没有的模组，"
+            "会再到这个自定义模组源里按同名 @ 文件夹找一次；主模组源里已有的模组始终以主源为准。"
+        )
+        d2.setObjectName("wizardLead")
+        d2.setWordWrap(True)
+        v.addWidget(d2)
+        cr = QHBoxLayout()
+        self.ed_repo_custom = QLineEdit()
+        self.ed_repo_custom.setPlaceholderText("选填：另一个放 @XXX 模组的文件夹（不填则只在主模组源里查找）")
+        self.ed_repo_custom.textChanged.connect(self._check_repo_custom)
+        cr.addWidget(self.ed_repo_custom, 1)
+        bpc = _btn("浏览…")
+        def pick_repo_custom():
+            d = QFileDialog.getExistingDirectory(self, "选择自定义模组源（含 @XXX 文件夹）",
+                                                 self.ed_repo_custom.text().strip() or str(Path.home()))
+            if d:
+                self.ed_repo_custom.setText(d)
+        bpc.clicked.connect(pick_repo_custom)
+        cr.addWidget(bpc)
+        v.addLayout(cr)
+        self.lbl_repo_custom_found = QLabel("选填：不填则只在主模组源里查找模组。")
+        self.lbl_repo_custom_found.setObjectName("hintText")
+        self.lbl_repo_custom_found.setWordWrap(True)
+        v.addWidget(self.lbl_repo_custom_found)
         v.addStretch(1)
         return p
 
@@ -869,6 +901,7 @@ class ModeWizard(QDialog):
             if not self.ed_repo.text().strip():
                 self._auto_detect_repo(manual=False)
             self._check_repo()
+            self._check_repo_custom()
         if self._step == len(self.STEPS) - 1:
             self._fill_summary()
 
@@ -994,14 +1027,28 @@ class ModeWizard(QDialog):
         else:
             self.lbl_repo_found.setText("尚未指定模组源，请点「自动识别」或「浏览…」选择存放 @XXX 模组的文件夹。")
 
+    def _check_repo_custom(self, *_args) -> None:
+        val = self.ed_repo_custom.text().strip()
+        if not val:
+            self.lbl_repo_custom_found.setText("选填：不填则只在主模组源里查找模组。")
+            return
+        p = Path(val)
+        if p.is_dir():
+            n = len(core.list_repo_mods(p))
+            self.lbl_repo_custom_found.setText(f"✔ 自定义模组源：{val}（含 {n} 个 @ 模组）")
+        else:
+            self.lbl_repo_custom_found.setText(f"✘ 目录不存在，请重新选择：{val}")
+
     def _fill_summary(self) -> None:
         mode_txt = "独立内容（软件目录内管理）" if self.rb_internal.isChecked() else "服务器文件（传统模式）"
         root = self.ed_server.text().strip()
         repo = self.ed_repo.text().strip() or "（未设置：加载预设前需先指定模组源）"
+        custom = self.ed_repo_custom.text().strip() or "（未设置·选填）"
         self.lbl_summary.setText(
             f"服务器目录：{root or '（未设置）'}\n"
             f"工作模式：{mode_txt}\n"
-            f"模组源：{repo}\n\n"
+            f"模组源：{repo}\n"
+            f"自定义模组源：{custom}\n\n"
             "下一步：在「服务器功能 → 模组管理」里加载一个预设，然后点「启动服务器」。"
         )
 
@@ -1030,6 +1077,7 @@ class ModeWizard(QDialog):
         self.settings.set("server_root", root)
         self.settings.set("workspace_mode", core.MODE_INTERNAL if self.rb_internal.isChecked() else core.MODE_SERVER)
         self.settings.set("mod_repo", self.ed_repo.text().strip())
+        self.settings.set("mod_repo_custom", self.ed_repo_custom.text().strip())
         self.settings.save()
         self.accept()
 
@@ -1044,7 +1092,8 @@ class PresetLoadDialog(QDialog):
 
     和旧版软件逻辑一致：读预设 → 在模组源(！Workshop)里按 id/名字定位实体 → 挂载。
     """
-    def __init__(self, result: "core.PresetParseResult", repo: Path, parent=None) -> None:
+    def __init__(self, result: "core.PresetParseResult", repo: Path, parent=None,
+                 custom_repo: Path | None = None) -> None:
         super().__init__(parent)
         self.result = result
         self.setWindowTitle(f"加载预设 · {result.preset_name}")
@@ -1056,7 +1105,24 @@ class PresetLoadDialog(QDialog):
         t = QLabel(f"预设「{result.preset_name}」")
         t.setObjectName("sectionTitle")
         lay.addWidget(t)
-        sub = QLabel(f"模组源：{repo}\n在模组源里找到 {len(result.found)} 个，缺失 {len(result.missing)} 个。点「确定」即保存预设并把这些模组链接到模组目录（只建链接，不复制）。")
+
+        def _from_custom(e) -> bool:
+            if custom_repo is None or not e.resolved_from:
+                return False
+            try:
+                return Path(e.resolved_from).resolve() == Path(custom_repo).resolve()
+            except OSError:
+                return False
+
+        n_custom = sum(1 for e in result.found if _from_custom(e))
+        src_txt = f"主模组源：{repo}"
+        if custom_repo:
+            src_txt += f"\n自定义模组源：{custom_repo}"
+        extra = f"（其中 {n_custom} 个来自自定义模组源）" if n_custom else ""
+        sub = QLabel(
+            f"{src_txt}\n在模组源里找到 {len(result.found)} 个{extra}，缺失 {len(result.missing)} 个。"
+            "点「确定」即保存预设并把这些模组链接到模组目录（只建链接，不复制）。"
+        )
         sub.setObjectName("wizardLead")
         sub.setWordWrap(True)
         lay.addWidget(sub)
@@ -1064,7 +1130,8 @@ class PresetLoadDialog(QDialog):
         self.list = QListWidget()
         self.list.setObjectName("modList")
         for e in result.found:
-            self.list.addItem(f"✓  {e.resolved}    （{e.name}）")
+            mark = "  ← 自定义模组源" if _from_custom(e) else ""
+            self.list.addItem(f"✓  {e.resolved}    （{e.name}）{mark}")
         for e in result.missing:
             it = QListWidgetItem(f"✕  {e.name}    （模组源未找到，跳过）")
             it.setForeground(T_qcolor(T.MUTED))
@@ -1079,6 +1146,134 @@ class PresetLoadDialog(QDialog):
         self.btn_ok.clicked.connect(self.accept)
         bar.addWidget(b_cancel); bar.addWidget(self.btn_ok)
         lay.addLayout(bar)
+
+
+class AddModsDialog(QDialog):
+    """向当前预设新增模组：勾选主模组源 / 自定义模组源里的 @ 模组，或浏览选择模组文件夹。
+
+    ★ 只接受位于「主模组源」或「自定义模组源」里的模组文件夹：
+      在源里 → 加入预设；不在源里 → 弹窗提醒（不加入）。
+      因为预设只保存「@文件夹名」，链接时按名字到模组源里查找，源外的目录挂不上。
+    """
+
+    def __init__(self, repos: list[Path], existing: list[str], parent=None) -> None:
+        super().__init__(parent)
+        self.repos = [Path(r) for r in repos]
+        self._existing = set(core.Preset.norm_list(existing))
+        self.setWindowTitle("新增模组到预设")
+        self.setMinimumSize(520, 440)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 18, 22, 16)
+        lay.setSpacing(10)
+        t = QLabel("新增模组")
+        t.setObjectName("sectionTitle")
+        lay.addWidget(t)
+        src_names = []
+        if self.repos:
+            src_names.append(f"主模组源：{self.repos[0]}")
+        if len(self.repos) > 1:
+            src_names.append(f"自定义模组源：{self.repos[1]}")
+        sub = QLabel(
+            ("\n".join(src_names) if src_names else "（还没设置模组源）")
+            + "\n勾选要加入当前预设的 @ 模组；也可点「浏览选择模组文件夹…」直接选源里的某个 @ 文件夹。"
+        )
+        sub.setObjectName("wizardLead")
+        sub.setWordWrap(True)
+        lay.addWidget(sub)
+
+        self.list = QListWidget()
+        self.list.setObjectName("modList")
+        seen: set[str] = set()
+        for i, repo in enumerate(self.repos):
+            for n in core.list_repo_mods(repo):
+                if n in seen or n in self._existing:
+                    continue
+                seen.add(n)
+                label = n + ("    （自定义模组源）" if i > 0 else "")
+                self._append_item(n, label)
+        if self.list.count() == 0:
+            it = QListWidgetItem("（模组源里没有可新增的模组；可点下方浏览选择文件夹）")
+            it.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.list.addItem(it)
+        lay.addWidget(self.list, 1)
+
+        row = QHBoxLayout()
+        b_browse = _btn("浏览选择模组文件夹…")
+        b_browse.setToolTip("选择主模组源或自定义模组源里的 @ 模组文件夹（源外面的目录会被拒绝并提醒）")
+        b_browse.clicked.connect(self._browse)
+        row.addWidget(b_browse)
+        row.addStretch(1)
+        lay.addLayout(row)
+
+        bar = QHBoxLayout()
+        bar.addStretch(1)
+        b_cancel = _btn("取消"); b_cancel.clicked.connect(self.reject)
+        self.btn_ok = _btn("添加到预设", "primary")
+        self.btn_ok.clicked.connect(self.accept)
+        bar.addWidget(b_cancel); bar.addWidget(self.btn_ok)
+        lay.addLayout(bar)
+
+    def _append_item(self, name: str, label: str) -> None:
+        it = QListWidgetItem(label)
+        it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsSelectable)
+        it.setCheckState(Qt.CheckState.Unchecked)
+        it.setData(Qt.ItemDataRole.UserRole, name)
+        self.list.addItem(it)
+
+    def _source_of(self, folder: Path) -> Path | None:
+        """判断文件夹是否位于某个已配置模组源里（直接子目录）。"""
+        try:
+            parent = folder.resolve().parent
+        except OSError:
+            return None
+        for r in self.repos:
+            try:
+                if r.resolve() == parent:
+                    return r
+            except OSError:
+                continue
+        return None
+
+    def _browse(self) -> None:
+        d = QFileDialog.getExistingDirectory(self, "选择 @ 模组文件夹（须在模组源里）",
+                                             str(self.repos[0]) if self.repos else str(Path.home()))
+        if not d:
+            return
+        folder = Path(d)
+        if self._source_of(folder) is None:
+            QMessageBox.warning(
+                self, "不在模组源里",
+                f"所选文件夹不在模组源或自定义模组源里，无法加入预设：\n{folder}\n\n"
+                f"请选择主模组源或自定义模组源里的 @ 模组文件夹；\n"
+                f"或者先把这个文件夹放进模组源，或在「设置」里把它所在目录设为自定义模组源。",
+            )
+            return
+        name = folder.name
+        if not name.startswith("@"):
+            QMessageBox.warning(self, "不是 @ 模组文件夹",
+                                f"模组文件夹名需要以 @ 开头：\n{folder}")
+            return
+        if name in self._existing:
+            QMessageBox.information(self, "已在预设里", f"「{name}」已经在当前预设的模组清单里了。")
+            return
+        for i in range(self.list.count()):
+            it = self.list.item(i)
+            if it.data(Qt.ItemDataRole.UserRole) == name:
+                it.setCheckState(Qt.CheckState.Checked)
+                self.list.scrollToItem(it)
+                return
+        self._append_item(name, name)
+        it = self.list.item(self.list.count() - 1)
+        it.setCheckState(Qt.CheckState.Checked)
+        self.list.scrollToItem(it)
+
+    def chosen(self) -> list[str]:
+        out: list[str] = []
+        for i in range(self.list.count()):
+            it = self.list.item(i)
+            if it.data(Qt.ItemDataRole.UserRole) and it.checkState() == Qt.CheckState.Checked:
+                out.append(str(it.data(Qt.ItemDataRole.UserRole)))
+        return out
 
 
 class ServerModsDialog(QDialog):
@@ -3007,8 +3202,7 @@ class MapsPage(QWidget):
         if old_map and old_map != name:
             self.win._snapshot_leave_map(old_map, old_mission, old_exp)
         report, preset = core.apply_map(
-            self.win.settings, self.win.store, name, binding, self.win.repo,
-            server_extras=self.win._manual_server_mods(),
+            self.win.settings, self.win.store, name, binding, self.win.repos,
         )
         self._last_map = name
         miss_maps = [m.split(":", 1)[1] for m in report.missing if m.startswith("地图任务:")]
@@ -3822,7 +4016,10 @@ class MainWindow(QMainWindow):
         snapshots.set_write_guard(self.ensure_binding_for_write)
         self.links = core.LinkStore(self.data_dir)
         self.ws = core.build_workspace(self.settings)
-        self.repo = core.detect_mod_repo(self.settings.server_root, self.settings.get("mod_repo", ""))
+        self.repos = core.mod_repos(self.settings)
+        self.repo = self.repos[0]
+        self.repo_custom = self.repos[1] if len(self.repos) > 1 else None
+        self.mod_notes = core.ModNoteStore(self.data_dir)
         self._busy = False
         self._current_page = "mods"
         # 仅在 main_v2 真实入口里由入口设为 True：保存界面缩放后自动重载窗口即刻生效
@@ -4279,34 +4476,10 @@ class MainWindow(QMainWindow):
         else:
             self.log("更新完成：服务器目录未就绪，请点侧栏「设置」指定", "warn")
 
-    def _guide_box(self) -> QWidget:
-        """左下操作提示（一行小字，替代原来顶部引导条的位置）。"""
-        self.guide = QFrame()
-        self.guide.setObjectName("guideBar")
-        self.guide.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        gl = QVBoxLayout(self.guide)
-        gl.setContentsMargins(0, 8, 0, 2)
-        gl.setSpacing(4)
-        t = QLabel("下一步")
-        t.setObjectName("guideTitle")
-        gl.addWidget(t)
-        self.guide_sub = QLabel("")
-        self.guide_sub.setObjectName("guideSub")
-        self.guide_sub.setWordWrap(True)
-        gl.addWidget(self.guide_sub)
-        # 下一步提示可直接点击执行对应动作（无可用动作时恢复普通光标）
-        self.guide.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.guide.mousePressEvent = lambda _e: self._on_guide_click()
-        self._guide_target = None
-        return self.guide
-
-    def _on_guide_click(self) -> None:
-        cb = getattr(self, "_guide_target", None)
-        if callable(cb):
-            try:
-                cb()
-            except Exception:  # noqa: BLE001
-                pass
+    def _guide_box(self) -> QWidget:  # 兼容旧引用：不再有提示框
+        w = QWidget()
+        w.setVisible(False)
+        return w
 
     def _fade_page_in(self) -> None:
         """切页时主内容 140ms 淡入：只说明上下文已切换，不做位移 / 弹跳。"""
@@ -4457,8 +4630,7 @@ class MainWindow(QMainWindow):
         self.st_pid = _stat("PID", "—", p)
         self.st_map.setProperty("accent", True)   # 唯一强调读数：当前地图
         lay.addStretch(1)
-        # ★ 目录位置已移到顶栏下方横条；左栏底部只留一行操作提示。
-        lay.addWidget(self._guide_box())
+        # ★ 左下「下一步」提示框已去掉（占地方），左栏底部留空。
         self.rail_panel = rail
         return rail
 
@@ -4492,25 +4664,66 @@ class MainWindow(QMainWindow):
         _open_dir(target)
 
     def _mods_page(self) -> QWidget:
-        """模组管理页：从左到右「预设 + 服务端模组」→「模组」。
+        """模组管理页：左「模组」（宽，模组名 + 备注栏 + 右键操作）→ 右「预设」（窄）。
 
-        * 左栏上半：预设表（添加/删除预设长期保存；点一行选中，右侧模组清单随之更替）；
-        * 左栏下半：服务端模组（纯手动链接/解除链接 junction，与预设无关）；
-        * 右侧：当前选中预设的模组清单 + 「创建链接」（点一下才真正挂载/替换链接）。
-        两栏上下对齐：左栏两块 1:1 均分；左栏窄、右栏宽。
+        * 左侧模组表：当前选中预设的模组清单；每行 = 模组名 + 备注输入框（直接输入即存）。
+          右键模组：设为仅服务端 / 取消仅服务端、删除该模组；右键空白：新增模组。
+          所有增删改都同步写回预设（presets_v2.json）。
+        * 右侧预设表：点一行选中，左侧模组清单随之更替；底部「添加预设 / 删除预设」。
+        * 左侧底部按钮：「创建链接」（点一下才真正挂载/替换链接）、「拆除全部链接」。
         """
         w = QWidget()
         root = QHBoxLayout(w)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(8)
 
-        # ---- 左栏：预设表（上） + 服务端模组（下），上下均分 ----
+        # ---- 左侧主栏：模组（放大的主区域）----
         left = QVBoxLayout(); left.setSpacing(8)
-        p0 = Panel("预设", "点一行切换右侧模组", icon="layers")
+        p1 = Panel("模组", "当前预设的模组 · 右键模组可设为仅服务端 / 删除，空白处右键新增", icon="box")
+        # 列标题：模组 | 备注
+        hdr = QWidget()
+        hdr.setObjectName("modColHeader")
+        hdr.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        hl = QHBoxLayout(hdr); hl.setContentsMargins(14, 2, 14, 2); hl.setSpacing(10)
+        h_name = QLabel("模组"); h_name.setObjectName("modColHead"); h_name.setFixedWidth(MOD_NAME_COL_W)
+        h_note = QLabel("备注（可直接点击输入）"); h_note.setObjectName("modColHead")
+        hl.addWidget(h_name); hl.addWidget(h_note, 1)
+        p1.body.addWidget(hdr)
+
+        self.list_preset = QListWidget(); self.list_preset.setObjectName("modList")
+        self.list_preset.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.list_preset.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.list_preset.customContextMenuRequested.connect(self._on_mod_context_menu)
+        try:
+            self.list_preset.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self.list_preset.setTextElideMode(Qt.TextElideMode.ElideRight)
+        except Exception:
+            pass
+        p1.body.addWidget(self.list_preset, 1)
+        bar1 = QHBoxLayout(); bar1.setSpacing(8)
+        bar1.setContentsMargins(0, 8, 0, 0)
+        self.btn_link = _btn("创建链接", "primary"); self.btn_link.clicked.connect(self._link_preset)
+        self.btn_link.setToolTip("按当前选中预设，在模组目录创建/替换链接（只建链接，不复制文件）")
+        b_unmount = _btn("拆除全部链接"); b_unmount.clicked.connect(self._unmount_all)
+        self.btn_link.setFixedHeight(32); b_unmount.setFixedHeight(32)
+        self.btn_unmount = b_unmount
+        bar1.addWidget(self.btn_link, 1); bar1.addWidget(b_unmount)
+        p1.body.addLayout(bar1)
+        left.addWidget(p1, 1)
+
+        self.banner = QFrame(); self.banner.setObjectName("banner"); self.banner.setVisible(False)
+        bl = QHBoxLayout(self.banner); bl.setContentsMargins(10, 5, 8, 5)
+        self.banner_text = QLabel(""); self.banner_text.setObjectName("bannerText")
+        bl.addWidget(self.banner_text, 1)
+        left.addWidget(self.banner)
+        root.addLayout(left, 4)
+
+        # ---- 右侧窄栏：预设表 ----
+        right = QVBoxLayout(); right.setSpacing(8)
+        p0 = Panel("预设", "点一行切换左侧模组", icon="layers")
         self.list_presets = QListWidget(); self.list_presets.setObjectName("presetList")
         self.list_presets.setCursor(Qt.CursorShape.PointingHandCursor)
         self.list_presets.itemSelectionChanged.connect(self._sync_action_states)
-        # 列表内不放横向滚动条：长文本按宽度省略，绝不出现底部横条
         try:
             self.list_presets.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             self.list_presets.setTextElideMode(Qt.TextElideMode.ElideRight)
@@ -4518,11 +4731,9 @@ class MainWindow(QMainWindow):
             pass
         self.list_presets.itemClicked.connect(self._on_preset_clicked)
         self.list_presets.itemDoubleClicked.connect(self._on_preset_dblclicked)
-        self.list_presets.setToolTip("单击选中预设（右侧显示其客户端模组），双击或点「创建链接」挂载")
+        self.list_presets.setToolTip("单击选中预设（左侧显示其模组），双击或点「创建链接」挂载")
         p0.body.addWidget(self.list_presets, 1)
-        # ★ 按钮行与右/下面板完全一致：primary 占满左侧、次按钮跟在右侧，统一 34px 高、8px 间距
         prow = QHBoxLayout(); prow.setSpacing(8)
-        # 上下居中：按钮行上方 spacing(6)+8=14，与面板底部内边距 13+边框 1=14 对称
         prow.setContentsMargins(0, 8, 0, 0)
         b_add = _btn("添加预设", "primary"); b_add.clicked.connect(self._add_preset)
         b_del = _btn("删除预设"); b_del.clicked.connect(self._delete_preset)
@@ -4531,60 +4742,185 @@ class MainWindow(QMainWindow):
         self.btn_del_preset = b_del
         prow.addWidget(b_add, 1); prow.addWidget(b_del)
         p0.body.addLayout(prow)
-        left.addWidget(p0, 1)
-
-        # ---- 左栏下半：服务端模组（手动链接/解除链接，链接方式与模组目录相同）----
-        rp = Panel("服务端模组", "手动链接", icon="server")
-        self.list_server = QListWidget(); self.list_server.setObjectName("modList")
-        self.list_server.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.list_server.itemSelectionChanged.connect(self._sync_action_states)
-        try:
-            self.list_server.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-            self.list_server.setTextElideMode(Qt.TextElideMode.ElideRight)
-        except Exception:
-            pass
-        rp.body.addWidget(self.list_server, 1)
-        bar2 = QHBoxLayout(); bar2.setSpacing(8)
-        bar2.setContentsMargins(0, 8, 0, 0)   # 同左栏预设按钮行：上下各 14 对称
-        b_link_s = _btn("链接服务端模组", "primary"); b_link_s.clicked.connect(self._add_server_mods)
-        b_unlink_s = _btn("解除链接"); b_unlink_s.clicked.connect(self._remove_server_mod)
-        b_link_s.setFixedHeight(32); b_unlink_s.setFixedHeight(32)
-        self.btn_unlink_server = b_unlink_s
-        bar2.addWidget(b_link_s, 1); bar2.addWidget(b_unlink_s)
-        rp.body.addLayout(bar2)
-        left.addWidget(rp, 1)
-        root.addLayout(left, 2)
-
-        # ---- 右侧：模组（当前选中预设的客户端模组；点「创建链接」才挂载）----
-        right = QVBoxLayout(); right.setSpacing(8)
-        p1 = Panel("模组", "当前预设的客户端模组", icon="box")
-        self.list_preset = QListWidget(); self.list_preset.setObjectName("modList")
-        self.list_preset.setCursor(Qt.CursorShape.PointingHandCursor)
-        try:
-            self.list_preset.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-            self.list_preset.setTextElideMode(Qt.TextElideMode.ElideRight)
-        except Exception:
-            pass
-        p1.body.addWidget(self.list_preset, 1)
-        # 不再显示「模组源 N 个可用 · 路径」（模组源在设置里配置；这里只留清单 + 按钮）
-        bar1 = QHBoxLayout(); bar1.setSpacing(8)
-        bar1.setContentsMargins(0, 8, 0, 0)   # 同上：上下各 14
-        self.btn_link = _btn("创建链接", "primary"); self.btn_link.clicked.connect(self._link_preset)
-        self.btn_link.setToolTip("按当前选中预设，在模组目录创建/替换链接（只建链接，不复制文件）")
-        b_unmount = _btn("拆除全部链接"); b_unmount.clicked.connect(self._unmount_all)
-        self.btn_link.setFixedHeight(32); b_unmount.setFixedHeight(32)
-        self.btn_unmount = b_unmount
-        bar1.addWidget(self.btn_link, 1); bar1.addWidget(b_unmount)
-        p1.body.addLayout(bar1)
-        right.addWidget(p1, 1)
-
-        self.banner = QFrame(); self.banner.setObjectName("banner"); self.banner.setVisible(False)
-        bl = QHBoxLayout(self.banner); bl.setContentsMargins(10, 5, 8, 5)
-        self.banner_text = QLabel(""); self.banner_text.setObjectName("bannerText")
-        bl.addWidget(self.banner_text, 1)
-        right.addWidget(self.banner)
-        root.addLayout(right, 3)
+        right.addWidget(p0, 1)
+        root.addLayout(right, 1)
         return w
+
+    # ---------- 模组行（模组名 + 备注输入框）----------
+    def _make_mod_row(self, mod: str, server_only: bool) -> QWidget:
+        row = QWidget()
+        row.setObjectName("modRow")
+        row.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        h = QHBoxLayout(row)
+        h.setContentsMargins(8, 2, 8, 2)
+        h.setSpacing(10)
+        suffix = "（仅服务端）" if server_only else ""
+        full = mod + suffix
+        nm = QLabel()
+        nm.setObjectName("modNameServer" if server_only else "modName")
+        nm.setFixedWidth(MOD_NAME_COL_W)
+        try:
+            from PySide6.QtGui import QFontMetrics
+            fm = QFontMetrics(nm.font())
+            nm.setText(fm.elidedText(full, Qt.TextElideMode.ElideRight, MOD_NAME_COL_W - 6))
+        except Exception:
+            nm.setText(full)
+        nm.setToolTip(
+            full + ("\n仅服务端：只链接到服务端模组目录（-serverMod=），不进客户端模组目录"
+                    if server_only else "\n客户端模组（-mod=）；右键可设为仅服务端或删除")
+        )
+        ed = QLineEdit(self.mod_notes.get(mod))
+        ed.setObjectName("modNoteEdit")
+        ed.setPlaceholderText("添加备注：这个模组是什么…")
+        ed.editingFinished.connect(lambda m=mod, e=ed: self._save_mod_note(m, e))
+        h.addWidget(nm)
+        h.addWidget(ed, 1)
+        row.mod_name = mod  # type: ignore[attr-defined]
+        row.note_edit = ed  # type: ignore[attr-defined]
+        row.name_label = nm  # type: ignore[attr-defined]
+        return row
+
+    def _add_mod_row(self, mod: str, server_only: bool) -> None:
+        row = self._make_mod_row(mod, server_only)
+        item = QListWidgetItem(mod + ("（仅服务端）" if server_only else ""))
+        item.setData(Qt.ItemDataRole.UserRole, mod)
+        item.setData(Qt.ItemDataRole.UserRole + 1, bool(server_only))
+        if server_only:
+            item.setForeground(T_qcolor(T.INFO))
+        item.setSizeHint(row.sizeHint())
+        self.list_preset.addItem(item)
+        self.list_preset.setItemWidget(item, row)
+
+    def _preset_mod_rows(self, p: "core.Preset") -> list[tuple[str, bool]]:
+        """预设的模组清单：[(模组目录名, 是否仅服务端)]；客户端在前，仅服务端在后。"""
+        smods = p.normalized_server_mods()
+        smod_set = set(smods)
+        rows = [(m, False) for m in p.normalized_mods() if m not in smod_set]
+        rows += [(m, True) for m in smods]
+        return rows
+
+    def _save_mod_note(self, mod: str, edit) -> None:
+        old = self.mod_notes.get(mod)
+        txt = edit.text().strip()
+        if txt == old:
+            return
+        self.mod_notes.set(mod, txt)
+        if txt:
+            self.log(f"已保存备注：{mod} — {txt}", "ok")
+        else:
+            self.log(f"已清除备注：{mod}", "dim")
+
+    # ---------- 模组右键菜单：仅服务端 / 删除 / 空白新增（全部同步回预设）----------
+    def _on_mod_context_menu(self, pos) -> None:
+        from PySide6.QtWidgets import QMenu
+        item = self.list_preset.itemAt(pos)
+        menu = QMenu(self)
+        if item is None:
+            act_add = menu.addAction("新增模组…")
+            act_add.setToolTip("从模组源里选 @ 模组加入当前预设")
+            chosen = menu.exec(self.list_preset.viewport().mapToGlobal(pos))
+            if chosen is act_add:
+                self._add_mods_dialog()
+            return
+        mod = str(item.data(Qt.ItemDataRole.UserRole) or item.text())
+        server_only = bool(item.data(Qt.ItemDataRole.UserRole + 1))
+        act_toggle = menu.addAction("取消「仅服务端」（改回客户端模组）" if server_only
+                                    else "设为仅服务端（只在服务端加载）")
+        act_note = menu.addAction("编辑备注…")
+        menu.addSeparator()
+        act_del = menu.addAction("从预设删除该模组")
+        chosen = menu.exec(self.list_preset.viewport().mapToGlobal(pos))
+        if chosen is act_toggle:
+            self._toggle_server_only(mod)
+        elif chosen is act_note:
+            self._edit_mod_note(mod)
+        elif chosen is act_del:
+            self._remove_mod_from_preset(mod)
+
+    def _toggle_server_only(self, mod: str) -> None:
+        """把模组在「客户端」与「仅服务端」之间切换，并写回当前预设。"""
+        p = self._current_preset()
+        if p is None:
+            self.log("请先选择或添加预设，再标记服务端模组", "warn")
+            return
+        mods = p.normalized_mods()
+        smods = p.normalized_server_mods()
+        if mod in smods:
+            smods = [m for m in smods if m != mod]
+            if mod not in mods:
+                mods.append(mod)
+            msg = f"已取消「仅服务端」：{mod} → 改回客户端模组（已同步预设「{p.name}」）"
+        else:
+            mods = [m for m in mods if m != mod]
+            if mod not in smods:
+                smods.append(mod)
+            msg = f"已设为「仅服务端」：{mod}（已同步预设「{p.name}」，重新创建链接/启动后生效）"
+        self.store.upsert(p.name, mods, smods)
+        self._refresh_preset()
+        self.log(msg, "ok")
+
+    def _remove_mod_from_preset(self, mod: str) -> None:
+        p = self._current_preset()
+        if p is None:
+            return
+        mods = [m for m in p.normalized_mods() if m != mod]
+        smods = [m for m in p.normalized_server_mods() if m != mod]
+        self.store.upsert(p.name, mods, smods)
+        self._refresh_preset()
+        self._build_preset_items()
+        self.log(f"已从预设「{p.name}」删除模组：{mod}（已同步预设；已建链接点「创建链接」后同步拆除）", "ok")
+
+    def _edit_mod_note(self, mod: str) -> None:
+        txt, ok = QInputDialog.getText(self, "编辑备注", f"{mod} 的备注：", text=self.mod_notes.get(mod))
+        if not ok:
+            return
+        self.mod_notes.set(mod, txt)
+        self._refresh_preset()
+        self.log(f"已保存备注：{mod}" if txt.strip() else f"已清除备注：{mod}",
+                 "ok" if txt.strip() else "dim")
+
+    def _add_mods_dialog(self) -> None:
+        """右键空白处「新增模组」：从模组源（主源 / 自定义源）里挑模组加入当前预设。"""
+        p = self._current_preset()
+        if p is None:
+            self.log("请先选择或添加预设，再新增模组", "warn")
+            return
+        existing = list(p.normalized_mods()) + list(p.normalized_server_mods())
+        repos = [r for r in self.repos if r.is_dir()]
+        if not repos:
+            QMessageBox.warning(
+                self, "还没设置模组源",
+                "请先在顶栏「⚙ 设置」里指定模组源目录（存放 @XXX 模组的文件夹），"
+                "或在首次设置向导里填写；需要第二个位置时再填「自定义模组源（选填）」。",
+            )
+            return
+        dlg = AddModsDialog(repos, existing, self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        picked = dlg.chosen()
+        if not picked:
+            self.log("没有勾选要新增的模组", "warn")
+            return
+        self._add_mods_to_current(picked)
+
+    def _add_mods_to_current(self, picked: list[str]) -> None:
+        """把选中的模组名加入当前预设（客户端模组），并同步写回预设文件。"""
+        p = self._current_preset()
+        if p is None:
+            self.log("请先选择或添加预设，再新增模组", "warn")
+            return
+        mods = p.normalized_mods()
+        smods = p.normalized_server_mods()
+        have = set(mods) | set(smods)
+        added = [m for m in picked if m and m not in have]
+        if not added:
+            return
+        mods += added
+        self.store.upsert(p.name, mods, smods)
+        self._build_preset_items()
+        self._refresh_preset()
+        self.log(f"已向预设「{p.name}」新增 {len(added)} 个模组：{', '.join(added)}（点「创建链接」生效）", "ok")
+
 
     # ---------- 信号 ----------
     def eventFilter(self, obj, event):  # noqa: N802
@@ -4621,77 +4957,15 @@ class MainWindow(QMainWindow):
 
     def log(self, text: str, level: str = "info") -> None:
         self.log_view.log(text, level)
-        # 醒目反馈：把最近一条结果同步到引导条副标题，用户点完立刻看得到。
-        # 只显示单行摘要（取第一段），细节仍留在日志里。
-        try:
-            one = text.splitlines()[0].strip() if text.strip() else ""
-            if one:
-                self._feedback(one, level)
-        except Exception:
-            pass
 
-    def _feedback(self, text: str, level: str) -> None:
-        """把操作结果显示在引导条上（几秒后自动恢复为下一步提示）。"""
-        if not hasattr(self, "guide_sub"):
-            return
-        colors = {"ok": T.OK, "error": T.DANGER, "warn": T.WARN, "sys": T.DATA}
-        c = colors.get(level, T.TEXT_DIM)
-        self.guide_sub.setText(f'<span style="color:{c};">{text}</span>')
-        self.guide.setProperty("state", level if level in ("ok", "error", "warn") else "go")
-        try:
-            self.guide.style().unpolish(self.guide); self.guide.style().polish(self.guide)
-        except Exception:
-            pass
-        from PySide6.QtCore import QTimer
-        QTimer.singleShot(4000, self._update_guide)
+    def _feedback(self, text: str, level: str) -> None:  # 兼容旧调用点（提示框已去掉）
+        return
 
-    def _update_guide(self) -> None:
-        """按当前状态更新左下「下一步」提示：点这一行即可执行对应的下一步动作。"""
-        if not hasattr(self, "guide_sub"):
-            return
-        pids = core.running_pids()
-        if not self.ws.valid:
-            self.guide_sub.setText("先选服务器目录：点这里打开设置，选到含 DayZServer_x64.exe 的目录")
-            self._guide_target = self._settings_dialog
-            self._set_guide_state("warn")
-            return
-        if pids:
-            self.guide_sub.setText(f"服务器正在运行（PID {pids[0]}）—— 要停止请点左侧「关闭服务器」")
-            self._guide_target = None
-            self._set_guide_state("ok")
-            return
-        name = self._selected_preset_name() if hasattr(self, "list_presets") else ""
-        preset = self.store.get(name) if name else None
-        if not preset:
-            self.guide_sub.setText("还没有可用预设：点这里添加 .html 预设，再「创建链接」挂载")
-            self._guide_target = lambda: (self._select_func("mods"), self._add_preset())
-            self._set_guide_state("go")
-        else:
-            n = len(preset.normalized_mods())
-            if name == self._linked_preset_name():
-                self.guide_sub.setText(f"预设「{name}」已链接（{n} 个模组）—— 点左侧「启动服务器」即可开服")
-                self._guide_target = None
-            else:
-                self.guide_sub.setText(f"已选预设「{name}」（{n} 个模组，未链接）—— 点这里创建链接")
-                self._guide_target = lambda: (self._select_func("mods"), self._link_preset())
-            self._set_guide_state("go")
-        try:
-            self.guide.setToolTip("点击执行这一步" if callable(self._guide_target) else "")
-            self.guide.setCursor(
-                Qt.CursorShape.PointingHandCursor if callable(self._guide_target)
-                else Qt.CursorShape.ArrowCursor)
-        except Exception:
-            pass
+    def _update_guide(self) -> None:  # 兼容旧调用点（提示框已去掉）
+        return
 
-    def _set_guide_state(self, state: str) -> None:
-        if getattr(self, "_guide_state", None) == state:
-            return
-        self._guide_state = state
-        self.guide.setProperty("state", state)
-        try:
-            self.guide.style().unpolish(self.guide); self.guide.style().polish(self.guide)
-        except Exception:
-            pass
+    def _set_guide_state(self, state: str) -> None:  # 兼容旧调用点（提示框已去掉）
+        return
 
     # ---------- 首次 ----------
     def _first_run(self) -> None:
@@ -4726,9 +5000,10 @@ class MainWindow(QMainWindow):
         self.settings = core.Settings(self.data_dir)
         self.ws = core.build_workspace(self.settings)
         self._migrate_manual_server_mods()
-        # 模组源：扫描出来给用户看、用户能改；最终只在这个路径里比对预设模组。
-        # 探测范围仅限服务器目录附近，绝不指向整合包目录。
-        self.repo = core.detect_mod_repo(self.settings.server_root, self.settings.get("mod_repo", ""))
+        # 模组源：主模组源 + 自定义模组源（选填，主源找不到的模组到这里按同名文件夹兜底）
+        self.repos = core.mod_repos(self.settings)
+        self.repo = self.repos[0]
+        self.repo_custom = self.repos[1] if len(self.repos) > 1 else None
         ok = self.ws.valid
         # 状态栏「目录位置」：显示实际路径，tooltip 给全路径
         dir_map = self._dir_map()
@@ -4778,15 +5053,17 @@ class MainWindow(QMainWindow):
         sel_item = None
         for nm in names:
             pr = self.store.get(nm)
-            cnt = len(pr.normalized_mods()) if pr else 0
+            client_n = len(pr.normalized_mods()) if pr else 0
+            server_n = len(pr.normalized_server_mods()) if pr else 0
+            cnt = client_n + server_n
             is_linked = nm == linked
             it = QListWidgetItem(
-                f"{'●' if is_linked else '○'}  {nm}    ·  {cnt} 个模组  ·  {'已链接' if is_linked else '未链接'}"
+                f"{'●' if is_linked else '○'}  {nm}  ·  {cnt} 个 · {'已链接' if is_linked else '未链接'}"
             )
             it.setData(Qt.ItemDataRole.UserRole, nm)
             it.setToolTip(
-                f"预设「{nm}」：{cnt} 个客户端模组；"
-                + ("当前模组目录即按此预设链接" if is_linked else "点击选中 → 右侧查看模组 → 点「创建链接」挂载")
+                f"预设「{nm}」：{client_n} 个客户端模组 + {server_n} 个仅服务端模组；"
+                + ("当前模组目录即按此预设链接" if is_linked else "点击选中 → 左侧查看模组 → 点「创建链接」挂载")
             )
             if is_linked:
                 it.setForeground(T_qcolor(T.OK))
@@ -4803,35 +5080,52 @@ class MainWindow(QMainWindow):
         """当前模组目录里的链接是按哪个预设创建的（空=尚未通过「创建链接」挂载过）。"""
         return str(self.settings.get("linked_preset", "") or "")
 
-    # ---------- 服务端模组（手动链接，与预设无关）----------
-    def _manual_server_mods(self) -> list[str]:
-        """手动链接的服务端模组名。
+    # ---------- 服务端模组（已并入预设：预设里标为「仅服务端」的模组）----------
+    def _server_only_mods(self) -> list[str]:
+        """当前预设里标记为「仅服务端」的模组名（启动走 -serverMod=，不进客户端模组目录）。"""
+        p = self._current_preset()
+        return p.normalized_server_mods() if p is not None else []
 
-        * 独立模式：A_ServerMods 目录里的实际链接；
-        * 服务器模式（模组目录与服务端目录合并为服务器根）：目录里混着预设模组，
-          用 settings 里记录的 manual_server_mods 名单区分，切换预设时只保留这些。
-        """
-        if getattr(self, "ws", None) is not None and self.ws.shared_mods_dir:
-            return core.Preset.norm_list(self.settings.get("manual_server_mods", []) or [])
-        return core.list_server_links(self.ws)
+    def _manual_server_mods(self) -> list[str]:
+        """兼容旧调用名 = 当前预设的「仅服务端」模组。"""
+        return self._server_only_mods()
 
     def _save_manual_server_mods(self, names: list[str]) -> None:
-        self.settings.set("manual_server_mods", core.Preset.norm_list(names))
-        self.settings.save()
+        """兼容旧接口/测试：把名单作为「仅服务端」写入所有预设（旧版全局手动服务端模组语义）。"""
+        want = core.Preset.norm_list(names)
+        want_set = set(want)
+        for nm in self.store.names():
+            p = self.store.get(nm)
+            if p is None:
+                continue
+            mods = [m for m in p.normalized_mods() if m not in want_set]
+            self.store.upsert(nm, mods, want)
+        if not self.store.names():
+            self.settings.set("manual_server_mods", want)
+            self.settings.save()
+        if hasattr(self, "list_preset"):
+            self._refresh_preset()
 
     def _migrate_manual_server_mods(self) -> None:
-        """服务器模式共目录：首次升级时推导手动服务端模组名单。
-
-        有激活预设时 = 目录现有链接 − 当前预设模组；无激活预设时记空（避免把旧残留链接当手动模组保留）。
-        """
-        if not self.ws.shared_mods_dir:
+        """旧版「服务端模组」是全局手动名单（settings.manual_server_mods）：升级后并入每个预设的
+        「仅服务端」列表，保持旧行为（切预设仍保留这些模组），并清空旧键。"""
+        raw = self.settings.get("manual_server_mods")
+        if raw is None:
             return
-        if self.settings.get("manual_server_mods") is not None:
-            return
-        active = self.store.get(str(self.settings.get("active_preset", "") or ""))
-        preset_set = set(active.normalized_mods()) if active else set()
-        manual = [n for n in core.list_server_links(self.ws) if n not in preset_set] if active else []
-        self.settings.set("manual_server_mods", manual)
+        names = core.Preset.norm_list(raw)
+        if names:
+            name_set = set(names)
+            for nm in self.store.names():
+                p = self.store.get(nm)
+                if p is None:
+                    continue
+                smods = p.normalized_server_mods()
+                for n in names:
+                    if n not in smods:
+                        smods.append(n)
+                mods = [m for m in p.normalized_mods() if m not in name_set]
+                self.store.upsert(nm, mods, smods)
+        self.settings.set("manual_server_mods", [])
         self.settings.save()
 
     def _selected_preset_name(self) -> str:
@@ -4897,26 +5191,16 @@ class MainWindow(QMainWindow):
 
     def _refresh_preset(self) -> None:
         self.list_preset.clear()
-        self.list_server.clear()
         name = self._selected_preset_name()
         p = self.store.get(name) if name else None
         if not p:
-            self.list_preset.addItem(_muted_item("（无预设：先在左侧「添加预设」选一个 .html）"))
+            self.list_preset.addItem(_muted_item("（无预设：点右侧「添加预设」选一个 .html）"))
         else:
-            mods = p.normalized_mods()
-            if not mods:
-                self.list_preset.addItem(_muted_item("（该预设没有客户端模组）"))
-            for m in mods:
-                self.list_preset.addItem(m)
-        # 服务端模组 = 手动维护的链接，与预设无关
-        srv = self._manual_server_mods()
-        if not srv:
-            self.list_server.addItem(_muted_item("（空：点下方「链接服务端模组」）"))
-        else:
-            for m in srv:
-                it = QListWidgetItem(m)
-                it.setForeground(T_qcolor(T.INFO))
-                self.list_server.addItem(it)
+            rows = self._preset_mod_rows(p)
+            if not rows:
+                self.list_preset.addItem(_muted_item("（该预设没有模组：在空白处右键可「新增模组」）"))
+            for mod, server_only in rows:
+                self._add_mod_row(mod, server_only)
         self._sync_action_states()
 
     def _sync_action_states(self) -> None:
@@ -4929,10 +5213,9 @@ class MainWindow(QMainWindow):
                 self.btn_link.setEnabled(ws_ok and preset_ok)
             if hasattr(self, "btn_del_preset"):
                 self.btn_del_preset.setEnabled(ws_ok and preset_ok)
-            if hasattr(self, "btn_unlink_server"):
-                self.btn_unlink_server.setEnabled(ws_ok and bool(self.list_server.selectedItems()))
             if hasattr(self, "btn_unmount"):
-                self.btn_unmount.setEnabled(ws_ok and (links_n > 0 or bool(self._manual_server_mods())))
+                slinks = len(core.links_in(self.ws.server_mods_dir)) if ws_ok else 0
+                self.btn_unmount.setEnabled(ws_ok and (links_n + slinks) > 0)
         except Exception:  # noqa: BLE001
             pass
 
@@ -4963,7 +5246,7 @@ class MainWindow(QMainWindow):
              str(self.ws.profiles_dir))
         _set(self.st_pid, ", ".join(map(str, pids)) if pids else "—")
         _set(self.st_mods, str(len(core.links_in(self.ws.mods_dir))))
-        _set(self.st_smods, str(len(self._manual_server_mods())))
+        _set(self.st_smods, str(len(self._server_only_mods())))
         _set(self.st_preset, self._selected_preset_name() or "—")
         self._sync_action_states()
 
@@ -4975,7 +5258,6 @@ class MainWindow(QMainWindow):
                                 "拆除模组挂载目录里的所有链接？（只拆链接，不动模组实体文件）") != QMessageBox.StandardButton.Yes:
             return
         r = core.unmount_all(self.ws)
-        self._save_manual_server_mods([])
         prev_linked = self._linked_preset_name()
         self.settings.set("linked_preset", ""); self.settings.save()
         self.log("拆除链接：" + r.summary(), "ok")
@@ -4996,40 +5278,6 @@ class MainWindow(QMainWindow):
         self._refresh_preset()
         self._status_tick()
         self._update_guide()
-
-    # ---------- 服务端模组：纯手动加/删链接，不经过预设 ----------
-    def _add_server_mods(self) -> None:
-        repo_ok = bool(self.repo and self.repo.is_dir())
-        dlg = ServerModsDialog(self.repo if repo_ok else None, self._manual_server_mods(), self)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
-        pairs = dlg.chosen_sources()
-        if not pairs:
-            self.log("没有勾选任何服务端模组", "warn")
-            return
-        chosen = [n for n, _ in pairs]
-        r = core.add_server_links_paths(self.ws, pairs)
-        if self.ws.shared_mods_dir:
-            self._save_manual_server_mods(list(self._manual_server_mods()) + list(chosen))
-        else:
-            self._save_manual_server_mods(core.list_server_links(self.ws))
-        self.log("服务端模组已链接\n" + r.summary(), "ok" if not r.errors else "warn")
-        self._refresh_preset()
-
-    def _remove_server_mod(self) -> None:
-        items = self.list_server.selectedItems()
-        if not items:
-            self.log("先在「服务端模组」列表里选中要解除链接的项", "warn")
-            return
-        names = [it.text() for it in items]
-        r = core.remove_server_links(self.ws, names)
-        if self.ws.shared_mods_dir:
-            remain = [n for n in self._manual_server_mods() if n not in names]
-            self._save_manual_server_mods(remain)
-        else:
-            self._save_manual_server_mods(core.list_server_links(self.ws))
-        self.log("服务端模组已解除链接\n" + r.summary(), "ok" if not r.errors else "warn")
-        self._refresh_preset()
 
     # ---------- 路径 ----------
     def _pick_server(self) -> None:
@@ -5110,32 +5358,44 @@ class MainWindow(QMainWindow):
             self.log(f"已添加预设「{preset.name}」：{len(preset.normalized_mods())} 个模组，点「创建链接」挂载", "ok")
             return
         # DayZ Launcher .html：解析 + 在模组源定位实体 + 预览确认
-        # ★ 模组源只用用户设置的路径；没设或不存在的，明确提示，绝不自行找别的目录
+        # ★ 模组源只用用户设置的路径：主模组源找不到的，再到自定义模组源按同名文件夹找
         if not self.repo or not self.repo.is_dir():
             QMessageBox.warning(
                 self, "还没设置模组源",
                 "请先在顶栏「⚙ 设置」里指定模组源目录（就是存放 @XXX 模组的那个文件夹）。\n"
-                "软件只会拿预设里的模组清单到你指定的这个目录里比对，不会去其它地方抓模组。",
+                "软件只会拿预设里的模组清单到你指定的这个目录里比对，不会去其它地方抓模组。\n"
+                "（主模组源里找不到的本地模组，可在设置里另填「自定义模组源（选填）」去兜底查找。）",
             )
             return
         try:
-            result = core.resolve_html_preset(p, self.repo)
+            result = core.resolve_html_preset(p, self.repo, self.repo_custom)
         except OSError as exc:
             self.log(f"读取预设失败：{exc}", "error")
             return
-        dlg = PresetLoadDialog(result, self.repo, self)
+        dlg = PresetLoadDialog(result, self.repo, self, custom_repo=self.repo_custom)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         # ★ 存「实体目录名」而非显示名 —— _apply_one 用 repo/name 建链接
         mods = [e.resolved for e in result.found]
-        preset = self.store.upsert(result.preset_name or p.stem, mods, [],
-                                   f"加载自 {p.name}；源 {self.repo}")
+        n_custom = 0
+        if self.repo_custom is not None:
+            try:
+                cr = self.repo_custom.resolve()
+                n_custom = sum(1 for e in result.found
+                               if e.resolved_from and Path(e.resolved_from).resolve() == cr)
+            except OSError:
+                n_custom = 0
+        note = f"加载自 {p.name}；源 {self.repo}"
+        if self.repo_custom is not None:
+            note += f"；自定义源 {self.repo_custom}"
+        preset = self.store.upsert(result.preset_name or p.stem, mods, [], note)
         self.settings.set("active_preset", preset.name)
         if self._linked_preset_name() == preset.name:
             self.settings.set("linked_preset", "")
         self.settings.save()
         self._refresh()
-        self.log(f"已添加预设「{preset.name}」：{len(mods)} 个模组，点「创建链接」挂载", "ok")
+        extra = f"（其中 {n_custom} 个来自自定义模组源）" if n_custom else ""
+        self.log(f"已添加预设「{preset.name}」：{len(mods)} 个模组{extra}，点「创建链接」挂载", "ok")
 
     # 兼容旧方法名
     def _import_preset(self) -> None:
@@ -5515,9 +5775,9 @@ class MainWindow(QMainWindow):
         prev_linked = self._linked_preset_name()
         self.settings.set("active_preset", p.name); self.settings.save()
         self.ws.ensure_dirs()
-        extras = self._manual_server_mods()  # 手动服务端模组，切换预设时保留
         def work(progress=None):
-            return core.apply_preset(self.ws, self.repo, p, progress, server_extras=extras)
+            # 预设里的「仅服务端」模组已包含在 p.server_mods 里，按工作区模式分别链接
+            return core.apply_preset(self.ws, self.repos, p, progress)
         task = Task(work, self)
 
         def on_done(r):
@@ -5575,8 +5835,7 @@ class MainWindow(QMainWindow):
                     self.log(f"已取消启动：当前链接仍对应预设「{linked}」", "warn")
                     return
             self.log(f"按预设「{preset.name}」创建链接并启动…", "sys")
-            extras = self._manual_server_mods()  # 手动服务端模组，同步时保留
-            r = core.apply_preset(self.ws, self.repo, preset, server_extras=extras)
+            r = core.apply_preset(self.ws, self.repos, preset)
             self.log("模组挂载：" + r.summary(), "ok" if not r.errors else "warn")
             if not r.errors:
                 self.settings.set("linked_preset", preset.name); self.settings.save()
@@ -5899,6 +6158,7 @@ class MainWindow(QMainWindow):
         fields: list[tuple[str, QLineEdit]] = []
         entries = [
             ("server_root", "服务器目录"), ("mod_repo", "模组源 !Workshop"),
+            ("mod_repo_custom", "自定义模组源（选填）"),
             ("port", "端口"), ("path_mods", "覆盖模组"),
             ("path_server_mods", "覆盖服务器模组"), ("path_profiles", "覆盖模组配置"),
             ("path_cfg", "覆盖 CFG 设置"), ("path_missions", "覆盖地图任务"),
@@ -5962,10 +6222,11 @@ class MainWindow(QMainWindow):
         def do_reset():
             msg = (
                 "确定清零并重新设置吗？\n\n"
-                "· 清空：服务器目录、工作区模式、工作目录、模组源、端口、五项路径覆盖、"
-                "手动服务端模组、当前预设 / 挂载记录、地图绑定、界面缩放\n"
+                "· 清空：服务器目录、工作区模式、工作目录、模组源、自定义模组源、端口、五项路径覆盖、"
+                "当前预设 / 挂载记录、地图绑定、界面缩放\n"
                 "· 拆除：当前工作区模组目录里的挂载链接（只拆 junction，不删除模组实体文件）\n"
-                "· 保留：预设库（presets_v2.json）、服务器与模组源文件、DAYZ_start 里的配置与地图文件\n\n"
+                "· 保留：预设库（presets_v2.json）、模组备注（mod_notes.json）、服务器与模组源文件、"
+                "DAYZ_start 里的配置与地图文件\n\n"
                 "清零前自动备份 console_v2.json / maps_v2.json（.bak_reset_时间）。\n"
                 "清零后立即弹出首次设置向导。"
             )

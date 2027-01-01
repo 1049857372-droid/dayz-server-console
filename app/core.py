@@ -49,6 +49,7 @@ SETTINGS_JSON = "console_v2.json"
 PRESETS_JSON = "presets_v2.json"
 MAPS_JSON = "maps_v2.json"
 LINKS_JSON = "links_v2.json"
+MOD_NOTES_JSON = "mod_notes.json"
 
 MODE_INTERNAL = "internal"
 MODE_SERVER = "server"
@@ -142,7 +143,8 @@ class Settings:
             "server_root": "",           # 服务器目录（含 DayZServer_x64.exe）
             "workspace_mode": "",        # internal | server（空=首次询问）
             "work_dir": "",              # internal 模式的工作文件夹（空=软件根/DAYZ_start）
-            "mod_repo": "",              # 模组实体仓库（空=自动探测 !Workshop / 模组）
+            "mod_repo": "",              # 主模组源（空=自动探测 !Workshop / 模组）
+            "mod_repo_custom": "",       # 自定义模组源（选填：主模组源找不到时按同名文件夹兜底）
             "port": "2302",
             "close_action": "",
             # 五项路径覆盖（空=跟随 workspace_mode）
@@ -314,6 +316,31 @@ def detect_mod_repo(server_root: Path, override: str = "") -> Path:
         if c.is_dir() and any(p.is_dir() and p.name.startswith("@") for p in _safe_iter(c)):
             return c
     return candidates[0]
+
+
+def mod_repos(settings: Settings) -> list[Path]:
+    """本次可用的模组源列表：[主模组源, 自定义模组源]。
+
+    * 主模组源 = detect_mod_repo（设置里的 mod_repo，空时自动探测）；
+    * 自定义模组源（设置 mod_repo_custom，选填）：填了且目录存在、且与主模组源
+      不是同一个目录时才追加。加载预设时主源找不到的模组（例如预设里标为 Local
+      的本地模组），会到这个源里按同名文件夹再找一次。
+    """
+    primary = detect_mod_repo(settings.server_root, settings.get("mod_repo", ""))
+    out = [primary]
+    custom = str(settings.get("mod_repo_custom", "") or "").strip()
+    if custom:
+        p = Path(custom)
+        if p.is_dir():
+            same = False
+            if primary.is_dir():
+                try:
+                    same = p.resolve() == primary.resolve()
+                except OSError:
+                    same = False
+            if not same:
+                out.append(p)
+    return out
 
 
 # ---------------------------------------------------------------- Steam 自动识别
@@ -544,6 +571,7 @@ class PresetEntry:
     workshop_id: str = ""
     local_folder: str = ""
     resolved: str = ""        # 在模组源里定位到的实体目录名（相对），空=未找到
+    resolved_from: str = ""   # 定位到该模组的模组源目录（主源 / 自定义源），空=未找到
 
     @property
     def found(self) -> bool:
@@ -587,11 +615,51 @@ def _norm_key(s: str) -> str:
     return re.sub(r"[^0-9a-z\u4e00-\u9fff]", "", s.lower())
 
 
-def resolve_html_preset(html_path: Path, repo: Path | None) -> PresetParseResult:
+def _repo_index(repo: Path | None) -> dict[str, str]:
+    """模组源实体索引：目录名（小写）→ 实际目录名。"""
+    index: dict[str, str] = {}
+    if repo and Path(repo).is_dir():
+        for p in _safe_iter(Path(repo)):
+            if p.is_dir():
+                index.setdefault(p.name.lower(), p.name)
+    return index
+
+
+def _match_in_repo(ent: PresetEntry, index: dict[str, str]) -> str:
+    """按 显示名 / 文件夹名 / workshop id / 宽松名 在一个模组源索引里找实体目录名。"""
+    cands = [ent.name, "@" + ent.name, ent.local_folder, ent.workshop_id]
+    if ent.local_folder:
+        cands.append(ent.local_folder.lstrip("@"))
+    if ent.workshop_id:
+        cands.append("@" + ent.workshop_id)
+    for cand in cands:
+        if not cand:
+            continue
+        hit = index.get(cand.lower()) or index.get(cand.lower().lstrip("@"))
+        if hit:
+            return hit
+    for cand in cands:
+        if not cand:
+            continue
+        key = _norm_key(cand)
+        if not key:
+            continue
+        for k, v in index.items():
+            if _norm_key(k) == key:
+                return v
+    return ""
+
+
+def resolve_html_preset(html_path: Path, repo: Path | None,
+                        extra_repos: list[Path] | None = None) -> PresetParseResult:
     """解析 DayZ Launcher 导出的 .html 预设，并在模组源里定位实体目录。
 
     不使用粗暴的 @xxx 正则 —— html 里通常是「显示名 + workshop id」，
     真正能链接的是 !Workshop 里的实体目录名，所以必须按 id / 名字 / 宽松名匹配。
+
+    extra_repos：自定义模组源（选填，可传 1 个或多个）。主模组源里找不到的条目
+    （典型：预设里标为 Local 的本地模组，如 BM CAJAN），再到自定义模组源里按
+    同名文件夹找；全部源都找不到才记为缺失。
     """
     raw = Path(html_path).read_text(encoding="utf-8", errors="replace")
     result = PresetParseResult(preset_name=_preset_name(raw, Path(html_path).stem))
@@ -613,32 +681,26 @@ def resolve_html_preset(html_path: Path, repo: Path | None) -> PresetParseResult
             ent = PresetEntry(display, "steam")
         result.entries.append(ent)
 
-    # 模组源实体索引：目录名（大小写不敏感）
-    index: dict[str, str] = {}
-    if repo and repo.is_dir():
-        for p in _safe_iter(repo):
-            if p.is_dir():
-                index[p.name.lower()] = p.name
+    # 模组源顺序：主源 → 自定义源（去重）
+    repos: list[Path] = []
+    for r in [repo, *(extra_repos or [])]:
+        if r is None:
+            continue
+        rp = Path(r)
+        try:
+            key = str(rp.resolve()).lower()
+        except OSError:
+            key = str(rp).lower()
+        if key not in {str(x.resolve()).lower() if x.exists() else str(x).lower() for x in repos}:
+            repos.append(rp)
+    indexes: list[tuple[Path, dict[str, str]]] = [(r, _repo_index(r)) for r in repos]
 
     for ent in result.entries:
-        candidates = [ent.name, "@" + ent.name, ent.local_folder, ent.workshop_id]
-        if ent.local_folder:
-            candidates.append(ent.local_folder.lstrip("@"))
-        if ent.workshop_id:
-            candidates.append("@" + ent.workshop_id)
-        for cand in candidates:
-            if not cand:
-                continue
-            hit = index.get(cand.lower()) or index.get(cand.lower().lstrip("@"))
-            if hit is None:
-                key = _norm_key(cand)
-                if key:
-                    for k, v in index.items():
-                        if _norm_key(k) == key:
-                            hit = v
-                            break
+        for r, idx in indexes:
+            hit = _match_in_repo(ent, idx)
             if hit:
                 ent.resolved = hit
+                ent.resolved_from = str(r)
                 break
     return result
 
@@ -709,8 +771,14 @@ class PresetStore:
         tmp.write_text(json.dumps({"presets": items}, ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(self.path)
 
-    def upsert(self, name: str, mods: list[str], server_mods: list[str] | None = None, note: str = "") -> Preset:
-        p = Preset(name.strip(), [str(m) for m in mods], [str(m) for m in (server_mods or [])], note)
+    def upsert(self, name: str, mods: list[str], server_mods: list[str] | None = None,
+               note: str | None = None) -> Preset:
+        """新增/更新预设。note=None 表示保留原有备注（新建时为空）。"""
+        nm = name.strip()
+        old = self.presets.get(nm)
+        if note is None:
+            note = old.note if old is not None else ""
+        p = Preset(nm, [str(m) for m in mods], [str(m) for m in (server_mods or [])], note)
         self.presets[p.name] = p
         self.save()
         return p
@@ -728,14 +796,16 @@ class PresetStore:
     def names(self) -> list[str]:
         return sorted(self.presets, key=str.casefold)
 
-    def import_html(self, html_path: Path, name: str = "", repo: Path | None = None) -> Preset:
+    def import_html(self, html_path: Path, name: str = "", repo: Path | None = None,
+                    extra_repos: list[Path] | None = None) -> Preset:
         """兼容 DayZ Launcher .html 预设。
 
         正确解析：每条 = 显示名 + workshop id / 本地文件夹名。
         ★ 存进预设的必须是「模组源里的实体目录名」（resolved），_apply_one 用 repo/name 建链接。
         repo 为空时退化为显示名（仅供预览/没有模组源的场景）。
+        extra_repos：自定义模组源（主源找不到时按同名文件夹兜底）。
         """
-        result = resolve_html_preset(html_path, repo)
+        result = resolve_html_preset(html_path, repo, extra_repos)
         mods = [e.resolved for e in result.found] if repo else [e.name for e in result.entries]
         return self.upsert(
             name.strip() or result.preset_name or Path(html_path).stem,
@@ -752,6 +822,58 @@ class PresetStore:
         smods = [Path(str(x)).name for x in (raw.get("server_mods") or [])]
         return self.upsert(name.strip() or (Path(json_path).parent.name + "预设"), mods, smods,
                            f"导入自 {Path(json_path).name}")
+
+
+class ModNoteStore:
+    """模组备注表：{模组目录名: 备注文字}，保存在 data/mod_notes.json。
+
+    备注按模组名全局保存（不跟预设走），同一模组在不同预设里看到的是同一条备注。
+    """
+
+    def __init__(self, data_dir: Path) -> None:
+        self.path = Path(data_dir) / MOD_NOTES_JSON
+        self.notes: dict[str, str] = {}
+        self.load()
+
+    def load(self) -> None:
+        if not self.path.is_file():
+            return
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+        items = raw.get("notes", raw) if isinstance(raw, dict) else {}
+        if isinstance(items, dict):
+            for k, v in items.items():
+                txt = str(v or "").strip()
+                if k and txt:
+                    self.notes[str(k)] = txt
+
+    def save(self) -> None:
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(
+                json.dumps({"notes": self.notes}, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            tmp.replace(self.path)
+        except OSError:
+            pass
+
+    def get(self, name: str) -> str:
+        return self.notes.get(str(name or ""), "")
+
+    def set(self, name: str, text: str) -> None:
+        key = str(name or "").strip()
+        if not key:
+            return
+        txt = str(text or "").strip()
+        if txt:
+            self.notes[key] = txt
+        else:
+            self.notes.pop(key, None)
+        self.save()
 
 
 # ---------------------------------------------------------------- 友情链接（内置 + 自定义）
@@ -1038,8 +1160,30 @@ class ApplyReport:
         return "\n".join(bits) if bits else "无需变更"
 
 
-def _apply_one(target_dir: Path, repo: Path, wanted: list[str], report: ApplyReport,
+def _as_repos(repo) -> list[Path]:
+    """把单个模组源或模组源列表统一成 list[Path]。"""
+    if repo is None:
+        return []
+    if isinstance(repo, (list, tuple, set)):
+        return [Path(r) for r in repo if r]
+    return [Path(repo)]
+
+
+def find_mod_dir(repos, name: str) -> Path | None:
+    """在模组源列表里按同名文件夹定位模组实体目录（主源优先，其次自定义源）。"""
+    for r in _as_repos(repos):
+        try:
+            p = r / name
+            if p.is_dir():
+                return p
+        except OSError:
+            continue
+    return None
+
+
+def _apply_one(target_dir: Path, repos, wanted: list[str], report: ApplyReport,
                progress=None, label: str = "") -> None:
+    repo_list = _as_repos(repos)
     want_set = set(wanted)
     existing = links_in(target_dir)
     removable = [n for n in existing if n not in want_set]
@@ -1050,8 +1194,8 @@ def _apply_one(target_dir: Path, repo: Path, wanted: list[str], report: ApplyRep
             progress(f"移除 {name}")
     for i, name in enumerate(wanted):
         link = target_dir / name
-        src = repo / name
-        if not src.is_dir():
+        src = find_mod_dir(repo_list, name)
+        if src is None:
             report.missing.append(f"{label}{name}")
             continue
         if is_link(link):
@@ -1068,31 +1212,41 @@ def _apply_one(target_dir: Path, repo: Path, wanted: list[str], report: ApplyRep
             progress(f"链接 {name}")
 
 
-def apply_preset(ws: Workspace, repo: Path, preset: Preset | None,
+def apply_preset(ws: Workspace, repo, preset: Preset | None,
                  progress: Callable[[str], None] | None = None,
                  server_extras: list[str] | None = None) -> ApplyReport:
-    """把客户端模组目录调整到与预设一致：删多余链接、补缺链接。只动链接。
+    """把工作区模组目录调整到与预设一致：删多余链接、补缺链接。只动链接。
 
-    ★ 服务端模组不走预设：由用户在「服务端模组」栏手动加/删链接。
-      server_extras = 当前手动维护的服务端模组名，同步时必须保留，不能被当成「多余」删掉。
+    * repo 可以是单个模组源，也可以是模组源列表（主源 + 自定义源，按顺序兜底查找）；
+    * 预设里标为「仅服务端」（Preset.server_mods）的模组只链接到服务端模组目录
+      （独立模式 A_ServerMods，启动走 -serverMod=）；其余客户端模组链接到模组目录；
+    * server_extras：旧版设置里遗留的手动服务端模组，合并进服务端链接，兼容保留。
 
     server 模式下两类模组同挂服务器根目录（shared_mods_dir），必须合并成一次
     _apply_one，否则第二次会把第一次刚建的链接当「多余」删掉。
     """
+    repos = _as_repos(repo)
     report = ApplyReport()
     ws.ensure_dirs()
     p = preset or Preset("")
     extras = [str(x) for x in (server_extras or [])]
+    smods = p.normalized_server_mods()
+    smod_set = set(smods)
+    client = [n for n in p.normalized_mods() if n not in smod_set]
+    server_only: list[str] = []
+    for n in smods + extras:
+        if n not in server_only:
+            server_only.append(n)
     if ws.shared_mods_dir:
-        # 两目录合一：客户端预设模组 + 手动服务端模组，全部保留
+        # 两目录合一：客户端模组 + 仅服务端模组，全部保留
         wanted: list[str] = []
-        for n in p.normalized_mods() + extras:
+        for n in client + server_only:
             if n not in wanted:
                 wanted.append(n)
-        _apply_one(ws.mods_dir, repo, wanted, report, progress, "")
+        _apply_one(ws.mods_dir, repos, wanted, report, progress, "")
     else:
-        _apply_one(ws.mods_dir, repo, p.normalized_mods(), report, progress, "")
-        # 服务端目录完全交给用户手动维护，apply_preset 不碰它
+        _apply_one(ws.mods_dir, repos, client, report, progress, "")
+        _apply_one(ws.server_mods_dir, repos, server_only, report, progress, "")
     return report
 
 

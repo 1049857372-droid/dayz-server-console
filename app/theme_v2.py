@@ -229,7 +229,18 @@ QLabel#poolTitle { color: $TEXT; font-weight: 600; }
 QLabel#poolChance { color: $ACCENT; font-size: 8.5pt; font-weight: 600; }
 QLabel#poolMeta { color: $TEXT_DIM; font-size: 8pt; }
 QLabel#poolDetail { color: $MUTED; font-size: 8pt; }
-QListWidget#modList::item { border-radius: 6px; min-height: 22px; }
+QListWidget#modList::item { border-radius: 6px; min-height: 30px; }
+QListWidget#modList::item:hover { background: $HOVER; }
+QListWidget#modList::item:selected { background: $SEL; }
+/* 模组行：模组名（仅服务端用强调色）+ 备注输入框 */
+#modColHeader { background: transparent; }
+#modColHead { color: $MUTED; font-size: 8.5pt; font-weight: 500; }
+#modRow { background: transparent; }
+#modName { color: $TEXT; font-size: 9.5pt; font-weight: 500; }
+#modNameServer { color: $INFO; font-size: 9.5pt; font-weight: 600; }
+QLineEdit#modNoteEdit { background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 2px 6px; color: $TEXT_DIM; font-size: 9pt; }
+QLineEdit#modNoteEdit:hover { border-color: $BORDER; }
+QLineEdit#modNoteEdit:focus { background: $BG_DEEP; border-color: $ACCENT_DIM; color: $TEXT; }
 QTreeWidget#ceCheckTree { background: $PANEL; alternate-background-color: $PANEL_ALT; color: $TEXT; border: 1px solid $BORDER; border-radius: 3px; }
 QTreeWidget#ceCheckTree::item { padding: 3px 2px; }
 QTreeWidget#ceCheckTree::item:selected { background: $SEL; color: $ACCENT; }
