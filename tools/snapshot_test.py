@@ -8,6 +8,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
@@ -715,6 +716,32 @@ def test_ui():
             check(read(mission2 / "备份" / "预设乙", "cfggameplay.json") == '{"v":"enoch-mod"}',
                   "enoch 的 预设乙 改动进入 enoch/备份/预设乙/")
             check(core.map_template(win.ws) == "dayzOffline.enoch", "CFG template 切到 enoch")
+
+            # 「创建链接」只建模组链接：不把地图绑定信息切到刚链接的预设
+            win._select_func("mods")
+            _it_a = None
+            for i in range(win.list_presets.count()):
+                it = win.list_presets.item(i)
+                if it.data(Qt.ItemDataRole.UserRole) == "预设甲":
+                    _it_a = it
+                    break
+            check(_it_a is not None, "模组管理预设表含 预设甲")
+            win._on_preset_clicked(_it_a)
+            win._link_preset()
+            for _ in range(240):
+                app.processEvents()
+                if win._linked_preset_name() == "预设甲":
+                    break
+                time.sleep(0.05)
+            check(win._linked_preset_name() == "预设甲",
+                  f"创建链接完成（linked=预设甲）({win._linked_preset_name()})")
+            pm.refresh_list(keep="dayzOffline.enoch")
+            check(ss.active_preset("dayzOffline.enoch") == "预设乙"
+                  and ss.has_preset("dayzOffline.enoch", "预设乙")
+                  and not ss.has_preset("dayzOffline.enoch", "预设甲"),
+                  "创建链接不改地图绑定信息：enoch 当前档仍为预设乙、未绑定预设甲")
+            check("当前档" in _row_text(pm, "预设乙") and "未绑定" in _row_text(pm, "预设甲"),
+                  f"更换地图绑定表不随创建链接切换 ({_row_text(pm, '预设乙')} / {_row_text(pm, '预设甲')})")
         finally:
             window_v2.QMessageBox.question = orig_q
     finally:

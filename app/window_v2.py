@@ -6190,11 +6190,9 @@ class MainWindow(QMainWindow):
                           bind: bool | None = None, map_name: str = "",
                           mission: Path | None = None,
                           exp_dir: Path | None = None) -> bool:
-        """预设挂载/绑定/换地图后：只登记「当前绑定预设」并记录原版备份，**不自动替换磁盘配置**。
+        """更换地图「绑定所选预设 / 保存并立即生效」时调用：登记预设、记录原版备份并设为当前绑定预设。
 
-        * bind=None（挂载预设 / 启动服务器）：更新当前绑定预设（预设已绑定时）并确保原版备份已记录；
-          磁盘配置保持现状，用户点配置页顶部「切换至当前预设」时才切换。
-        * bind=True（更换地图「绑定所选预设」/ 保存并立即生效）：绑定该预设并设为当前绑定预设。
+        只登记与记录原版，**不自动替换磁盘配置**；磁盘配置由配置页顶部「切换至当前预设」手动切。
         """
         if not getattr(self, "ws", None) or not self.ws.valid:
             return False
@@ -6315,9 +6313,11 @@ class MainWindow(QMainWindow):
         self._refresh_snapshot_labels()
 
     def _mount_preset(self, p: "core.Preset | None" = None) -> None:
-        """按指定预设重建模组目录链接（「创建链接」/启动确认后调用）。
+        """按指定预设重建模组目录链接（「创建链接」调用）。
 
-        完成后记录 linked_preset，并按预设切换 CE（备份旧的、重挂该预设的）。
+        ★ 只负责建模组链接并记录 linked_preset：
+          不改地图绑定信息（当前档 / 已绑定列表），不动配置存档，也不自动绑定预设。
+          地图绑定只由「更换地图」页的绑定 / 保存并立即生效，或写配置时的自动登记来改。
         """
         if not self.ws.valid:
             self.log("服务器目录未就绪", "error")
@@ -6328,7 +6328,6 @@ class MainWindow(QMainWindow):
             self.log("请先选择预设", "warn")
             return
         p = self.store.get(p.name) or p
-        prev_linked = self._linked_preset_name()
         self.settings.set("active_preset", p.name); self.settings.save()
         self.ws.ensure_dirs()
         def work(progress=None):
@@ -6343,8 +6342,6 @@ class MainWindow(QMainWindow):
             if str(self.settings.get("active_preset", "") or "") == p.name:
                 self._refresh_preset()
             self._build_preset_items()
-            if not r.errors:
-                self._on_preset_loaded(p.name, prev_linked)
             self._status_tick()
             self._update_guide()
 
@@ -6397,7 +6394,6 @@ class MainWindow(QMainWindow):
                 self.settings.set("linked_preset", preset.name); self.settings.save()
                 self._build_preset_items()
                 self._refresh_preset()
-                self._on_preset_loaded(preset.name, linked)
                 self._update_guide()
         else:
             where = "服务器根目录" if self.ws.shared_mods_dir else "A_Mods"
