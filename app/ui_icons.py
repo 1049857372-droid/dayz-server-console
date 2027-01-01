@@ -140,9 +140,10 @@ class IconBadge(QWidget):
 
 
 class RailActionButton(QAbstractButton):
-    """左栏主操作按钮（启动 / 关闭服务器）：扁平骨白主按钮 + 安静的危险次按钮。
+    """左栏电源主按钮：同一颗按钮在「启动服务器 / 关闭服务器」两种形态间切换。
 
-    主操作 = 骨白底 + 墨色字（每屏唯一主按钮）；关闭服务器 = 透明底细线 + 砖红字。
+    未运行 = 骨白底 + 墨色字 + 图标 play + Enter 键帽（主操作）；
+    运行中 = 透明底细线 + 砖红字 + 图标 stop（危险操作）。
     图标、文字共用左对齐基线，右侧只放一枚小键帽（Enter）。
     """
 
@@ -159,6 +160,17 @@ class RailActionButton(QAbstractButton):
             self.setFocusPolicy(T_Qt.FocusPolicy.StrongFocus)
         except Exception:  # noqa: BLE001
             pass
+
+    def set_state(self, text: str, glyph: str, variant: str = "primary", hint: str = "") -> None:
+        """切换文案 / 图标 / 配色 / 键帽（值没变时不重绘，避免定时刷新闪烁）。"""
+        if (self.text() == text and self.glyph == glyph
+                and self.variant == variant and self.hint == hint):
+            return
+        self.setText(text)
+        self.glyph = glyph
+        self.variant = variant
+        self.hint = hint
+        self.update()
 
     def enterEvent(self, event) -> None:  # noqa: N802
         try:

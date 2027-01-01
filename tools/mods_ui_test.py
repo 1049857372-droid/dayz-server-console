@@ -365,6 +365,39 @@ p_a = win.store.get("预设甲")
 check(p_a.normalized_mods() == [] and p_a.normalized_server_mods() == [],
       f"选中后按 Delete 键批量删除模组 ({p_a.normalized_mods()} / {p_a.normalized_server_mods()})")
 
+# 电源按钮：启动/关闭合并为一颗，随运行状态切换文案、图标、配色与键帽
+check(hasattr(win, "btn_power") and not hasattr(win, "btn_start") and not hasattr(win, "btn_stop"),
+      "左栏只有一颗电源按钮（btn_power），启动/关闭二合一")
+pb = win.btn_power
+_orig_pids = core.running_pids
+_orig_stop = win._stop
+_orig_start = win._start
+try:
+    core.running_pids = lambda: []
+    win._status_tick()
+    check((pb.text(), pb.glyph, pb.variant, pb.hint) == ("启动服务器", "play", "primary", "Enter"),
+          f"未运行时按钮为「启动服务器」+ Enter 键帽 ({pb.text()}/{pb.glyph}/{pb.variant}/{pb.hint})")
+    check(pb.toolTip() == "启动服务器（Enter）", f"未运行时按钮提示 ({pb.toolTip()})")
+    core.running_pids = lambda: [4321]
+    win._status_tick()
+    check((pb.text(), pb.glyph, pb.variant, pb.hint) == ("关闭服务器", "stop", "danger", ""),
+          f"运行中按钮切换为「关闭服务器」({pb.text()}/{pb.glyph}/{pb.variant}/{pb.hint})")
+    check(pb.toolTip() == "关闭服务器", f"运行中按钮提示为关闭服务器 ({pb.toolTip()})")
+    calls = []
+    win._stop = lambda: calls.append("stop")
+    win._start = lambda: calls.append("start")
+    pb.click()
+    core.running_pids = lambda: []
+    win._status_tick()
+    pb.click()
+    check(calls == ["stop", "start"], f"同一按钮运行中点击走关闭、停止后点击走启动 ({calls})")
+finally:
+    win._stop, win._start = _orig_stop, _orig_start
+    core.running_pids = _orig_pids
+    win._status_tick()
+check((pb.text(), pb.glyph, pb.variant, pb.hint) == ("启动服务器", "play", "primary", "Enter"),
+      "测试后按钮恢复未运行形态")
+
 if failures:
     print("MODS UI TEST FAILED:")
     for f in failures:

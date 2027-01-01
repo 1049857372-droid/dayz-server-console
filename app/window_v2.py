@@ -4931,11 +4931,9 @@ class MainWindow(QMainWindow):
         lay = QVBoxLayout(rail)
         lay.setContentsMargins(10, 10, 10, 10)
         lay.setSpacing(8)
-        # ★ 与面板标题同一设计语言：图标徽章 + 左对齐文字；启动按钮带 Enter 键帽提示
-        self.btn_start = RailActionButton("启动服务器", "play", variant="primary", hint="Enter")
-        self.btn_stop = RailActionButton("关闭服务器", "stop", variant="danger")
-        lay.addWidget(self.btn_start)
-        lay.addWidget(self.btn_stop)
+        # ★ 单颗电源按钮：未运行显示「启动服务器」（Enter），运行中自动切换为「关闭服务器」
+        self.btn_power = RailActionButton("启动服务器", "play", variant="primary", hint="Enter")
+        lay.addWidget(self.btn_power)
 
         p = Panel("服务器状态", icon="pulse")
         lay.addWidget(p, 0)
@@ -5501,8 +5499,7 @@ class MainWindow(QMainWindow):
         return super().eventFilter(obj, event)
 
     def _wire(self) -> None:
-        self.btn_start.clicked.connect(self._start)
-        self.btn_stop.clicked.connect(self._stop)
+        self.btn_power.clicked.connect(self._toggle_server)
 
         # ---- 快捷键----
         from PySide6.QtGui import QKeySequence, QShortcut
@@ -5516,8 +5513,7 @@ class MainWindow(QMainWindow):
         sc("Ctrl+2", lambda: self._select_func("cfg"))
         sc("Ctrl+3", lambda: self._select_func("logs"))
         sc("Ctrl+4", lambda: self._select_func("map"))
-        self.btn_start.setToolTip("启动服务器（Enter）")
-        self.btn_stop.setToolTip("关闭服务器")
+        self.btn_power.setToolTip("启动服务器（Enter）")
         QShortcut(QKeySequence("Return"), self).activated.connect(
             lambda: self._start() if self.stack.currentIndex() == 0 else None
         )
@@ -5830,6 +5826,27 @@ class MainWindow(QMainWindow):
         except Exception:  # noqa: BLE001
             pass
 
+    def _toggle_server(self) -> None:
+        """单颗电源按钮：运行中 → 关闭服务器；未运行 → 启动服务器。"""
+        if core.running_pids():
+            self._stop()
+        else:
+            self._start()
+
+    def _sync_power_button(self, running: bool) -> None:
+        """按运行状态切换左栏电源按钮形态：启动（骨白主按钮 + Enter）⇄ 关闭（砖红危险按钮）。"""
+        btn = getattr(self, "btn_power", None)
+        if btn is None:
+            return
+        if running:
+            btn.set_state("关闭服务器", "stop", variant="danger", hint="")
+            if btn.toolTip() != "关闭服务器":
+                btn.setToolTip("关闭服务器")
+        else:
+            btn.set_state("启动服务器", "play", variant="primary", hint="Enter")
+            if btn.toolTip() != "启动服务器（Enter）":
+                btn.setToolTip("启动服务器（Enter）")
+
     def _status_tick(self) -> None:
         pids = core.running_pids()
         running = bool(pids)
@@ -5844,6 +5861,7 @@ class MainWindow(QMainWindow):
 
         st_txt = "● 运行中" if pids else "● 已停止"
         _set(self.st_state, st_txt)
+        self._sync_power_button(running)
         # 样式只在状态文本变化时重设：setStyleSheet 每次都会触发样式重算/重绘
         if getattr(self, "_st_state_txt", "") != st_txt:
             self._st_state_txt = st_txt
@@ -6496,12 +6514,14 @@ class MainWindow(QMainWindow):
             return
         self.log(f"服务器已启动 PID {pid}", "ok")
         self.log(" ".join(f'"{x}"' if " " in x else x for x in cmd), "dim")
+        self._sync_power_button(bool(core.running_pids()))
         from PySide6.QtCore import QTimer
         QTimer.singleShot(1500, self._status_tick)
 
     def _stop(self) -> None:
         for m in core.stop_server():
             self.log(m, "warn")
+        self._sync_power_button(bool(core.running_pids()))
         from PySide6.QtCore import QTimer
         QTimer.singleShot(800, self._status_tick)
 
