@@ -117,10 +117,32 @@ check(p_b.normalized_mods() == [] and p_b.normalized_server_mods() == ["@S"],
 check([win.list_preset.item(i).text() for i in range(win.list_preset.count())] == ["@S（仅服务端）"],
       "删除后列表只剩仅服务端模组")
 
-# 6) 备注：输入 → 保存到 data/mod_notes.json → 重新加载仍有
+# 6) 备注：双击才进入编辑（平时只读）→ 右键菜单为中文 → 输入保存到 mod_notes.json
 row = win.list_preset.itemWidget(win.list_preset.item(0))
-row.note_edit.setText("只给服务端用的测试模组")
-win._save_mod_note("@S", row.note_edit)
+ed0 = row.note_edit
+check(isinstance(ed0, window_v2.ModNoteEdit) and ed0.isReadOnly() and not ed0.is_editing(),
+      "备注框默认只读（单击不进入编辑）")
+from PySide6.QtCore import QEvent, QPointF
+from PySide6.QtGui import QKeyEvent, QMouseEvent
+_md = QMouseEvent(QEvent.Type.MouseButtonDblClick, QPointF(4, 4), QPointF(4, 4),
+                  Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+ed0.mouseDoubleClickEvent(_md)
+check(ed0.is_editing() and not ed0.isReadOnly(), "双击备注框进入可编辑状态")
+menu = ed0.build_context_menu()
+mitems = [a.text() for a in menu.actions() if not a.isSeparator()]
+check(mitems == ["撤销", "重做", "剪切", "复制", "粘贴", "删除", "全选", "清空备注"]
+      and all(any("\u4e00" <= ch <= "\u9fff" for ch in t) for t in mitems),
+      f"备注框右键菜单全中文 ({mitems})")
+menu.deleteLater()
+ed0.setText("临时内容")
+ed0.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier))
+check((not ed0.is_editing()) and ed0.isReadOnly() and ed0.text() == "",
+      "按 Esc 退出编辑并还原原备注")
+_md2 = QMouseEvent(QEvent.Type.MouseButtonDblClick, QPointF(4, 4), QPointF(4, 4),
+                   Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+ed0.mouseDoubleClickEvent(_md2)
+ed0.setText("只给服务端用的测试模组")
+win._save_mod_note("@S", ed0)
 check(core.ModNoteStore(data).get("@S") == "只给服务端用的测试模组", "备注写入 mod_notes.json")
 win._refresh_preset()
 row2 = win.list_preset.itemWidget(win.list_preset.item(0))

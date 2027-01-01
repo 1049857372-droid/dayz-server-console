@@ -134,6 +134,143 @@ def _btn_icon(b: QPushButton, kind: str, color: str = "") -> QPushButton:
 
 
 # ---------------------------------------------------------------- 通用控件
+class ModNoteEdit(QLineEdit):
+    """模组备注输入框：平时只读（单击不进入编辑），双击才开始编辑；右键菜单全中文。
+
+    * 平时：只读 + NoFocus，单击只会选中/悬停，不会弹出光标；
+    * 双击：解锁为可编辑并聚焦（QSS 的 :focus 给出高亮边框），回车/失焦/Esc 结束；
+    * 右键：自绘中文菜单（撤销/重做/剪切/复制/粘贴/删除/全选/清空备注），
+      菜单弹出期间不让失焦逻辑提前退出编辑状态。
+    """
+
+    def __init__(self, text: str = "", parent=None) -> None:
+        super().__init__(text or "", parent)
+        self._editing = False
+        self._before = self.text()
+        self._menu_open = False
+        self.setObjectName("modNoteEdit")
+        self._lock_readonly()
+
+    # -- 状态 --
+    def is_editing(self) -> bool:
+        return self._editing
+
+    def _lock_readonly(self) -> None:
+        self.setReadOnly(True)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+    def begin_edit(self) -> None:
+        if self._editing:
+            return
+        self._editing = True
+        self._before = self.text()
+        self.setReadOnly(False)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setFocus(Qt.FocusReason.MouseFocusReason)
+        self.deselect()
+        self.end(False)
+
+    def end_edit(self) -> None:
+        if not self._editing:
+            return
+        self._editing = False
+        self.deselect()
+        self._lock_readonly()
+        if self.hasFocus():
+            self.clearFocus()
+
+    # -- 事件 --
+    def mouseDoubleClickEvent(self, e) -> None:  # noqa: N802
+        try:
+            if e.button() == Qt.MouseButton.LeftButton:
+                self.begin_edit()
+                e.accept()
+                return
+        except Exception:  # noqa: BLE001
+            pass
+        super().mouseDoubleClickEvent(e)
+
+    def focusOutEvent(self, e) -> None:  # noqa: N802
+        super().focusOutEvent(e)
+        if self._editing and not self._menu_open:
+            self.end_edit()
+
+    def keyPressEvent(self, e) -> None:  # noqa: N802
+        if self._editing and e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            e.accept()
+            self.end_edit()
+            self.editingFinished.emit()
+            return
+        if self._editing and e.key() == Qt.Key.Key_Escape:
+            e.accept()
+            self.setText(self._before)
+            self.end_edit()
+            return
+        super().keyPressEvent(e)
+
+    def build_context_menu(self):
+        """中文右键菜单（拆出来便于测试；不直接 exec）。"""
+        from PySide6.QtGui import QGuiApplication
+        from PySide6.QtWidgets import QMenu
+        menu = QMenu(self)
+        ro = not self._editing
+        has_sel = self.hasSelectedText()
+        has_text = bool(self.text())
+        try:
+            clip = bool(QGuiApplication.clipboard().text())
+        except Exception:  # noqa: BLE001
+            clip = False
+        self._act_undo = menu.addAction("撤销"); self._act_undo.setEnabled(not ro and self.isUndoAvailable())
+        self._act_redo = menu.addAction("重做"); self._act_redo.setEnabled(not ro and self.isRedoAvailable())
+        menu.addSeparator()
+        self._act_cut = menu.addAction("剪切"); self._act_cut.setEnabled(not ro and has_sel)
+        self._act_copy = menu.addAction("复制"); self._act_copy.setEnabled(has_sel)
+        self._act_paste = menu.addAction("粘贴"); self._act_paste.setEnabled(not ro and clip)
+        self._act_del = menu.addAction("删除"); self._act_del.setEnabled(not ro and has_sel)
+        menu.addSeparator()
+        self._act_all = menu.addAction("全选"); self._act_all.setEnabled(has_text)
+        self._act_clear = menu.addAction("清空备注"); self._act_clear.setEnabled(not ro and has_text)
+        menu._note_actions = {  # type: ignore[attr-defined]
+            a: key for a, key in (
+                (self._act_undo, "undo"), (self._act_redo, "redo"),
+                (self._act_cut, "cut"), (self._act_copy, "copy"),
+                (self._act_paste, "paste"), (self._act_del, "del"),
+                (self._act_all, "all"), (self._act_clear, "clear"),
+            )
+        }
+        return menu
+
+    def contextMenuEvent(self, e) -> None:  # noqa: N802
+        menu = self.build_context_menu()
+        acts = getattr(menu, "_note_actions", {})
+        self._menu_open = True
+        try:
+            chosen = menu.exec(e.globalPos())
+        finally:
+            self._menu_open = False
+        act = acts.get(chosen)
+        if act == "undo":
+            self.undo()
+        elif act == "redo":
+            self.redo()
+        elif act == "cut":
+            self.cut()
+        elif act == "copy":
+            self.copy()
+        elif act == "paste":
+            self.paste()
+        elif act == "del":
+            self.del_()
+        elif act == "all":
+            self.selectAll()
+        elif act == "clear":
+            self.clear()
+            self.setFocus(Qt.FocusReason.OtherFocusReason)
+        if self._editing and not self.hasFocus():
+            # 菜单关闭后把焦点还给输入框，继续处于编辑状态
+            self.setFocus(Qt.FocusReason.OtherFocusReason)
+
+
 class SideIconButton(QAbstractButton):
     """左侧窄栏圆形图标按钮（参考 NODO 启动器侧边栏）：自绘 home / folder / gear / coffee。"""
 
@@ -4715,7 +4852,7 @@ class MainWindow(QMainWindow):
         hdr.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         hl = QHBoxLayout(hdr); hl.setContentsMargins(8, 4, 8, 2); hl.setSpacing(10)
         h_name = QLabel("模组"); h_name.setObjectName("modColHead"); h_name.setFixedWidth(MOD_NAME_COL_W)
-        h_note = QLabel("备注（可直接点击输入）"); h_note.setObjectName("modColHead")
+        h_note = QLabel("备注（双击编辑）"); h_note.setObjectName("modColHead")
         hl.addWidget(h_name); hl.addWidget(h_note, 1)
         p1.body.addWidget(hdr)
 
@@ -4808,9 +4945,8 @@ class MainWindow(QMainWindow):
             full + ("\n仅服务端：只链接到服务端模组目录（-serverMod=），不进客户端模组目录"
                     if server_only else "\n客户端模组（-mod=）；右键可设为仅服务端或删除")
         )
-        ed = QLineEdit(self.mod_notes.get(mod))
-        ed.setObjectName("modNoteEdit")
-        ed.setPlaceholderText("添加备注：这个模组是什么…")
+        ed = ModNoteEdit(self.mod_notes.get(mod))
+        ed.setPlaceholderText("双击添加备注…")
         ed.setFixedHeight(MOD_ROW_H - 6)
         ed.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         ed.editingFinished.connect(lambda m=mod, e=ed: self._save_mod_note(m, e))
