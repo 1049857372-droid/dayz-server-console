@@ -135,19 +135,19 @@ def _btn_icon(b: QPushButton, kind: str, color: str = "") -> QPushButton:
 
 # ---------------------------------------------------------------- 通用控件
 class ModNoteEdit(QLineEdit):
-    """模组备注输入框：平时只读（单击不进入编辑），双击才开始编辑；右键菜单全中文。
+    """模组备注输入框：平时只读（单击不进入编辑），双击才开始编辑；编辑时只用键盘操作。
 
     * 平时：只读 + NoFocus，单击只会选中/悬停，不会弹出光标；
     * 双击：解锁为可编辑并聚焦（QSS 的 :focus 给出高亮边框），回车/失焦/Esc 结束；
-    * 右键：自绘中文菜单（撤销/重做/剪切/复制/粘贴/删除/全选/清空备注），
-      菜单弹出期间不让失焦逻辑提前退出编辑状态。
+    * 不提供右键菜单：右键直接吞掉（编辑中也不弹 Qt 默认菜单），
+      编辑时用键盘完成——Ctrl+C 复制、Ctrl+V 粘贴、Ctrl+X 剪切、退格/Delete 删除、
+      Ctrl+A 全选、Ctrl+Z 撤销/重做。
     """
 
     def __init__(self, text: str = "", parent=None) -> None:
         super().__init__(text or "", parent)
         self._editing = False
         self._before = self.text()
-        self._menu_open = False
         self.setObjectName("modNoteEdit")
         self._lock_readonly()
 
@@ -192,7 +192,7 @@ class ModNoteEdit(QLineEdit):
 
     def focusOutEvent(self, e) -> None:  # noqa: N802
         super().focusOutEvent(e)
-        if self._editing and not self._menu_open:
+        if self._editing:
             self.end_edit()
 
     def keyPressEvent(self, e) -> None:  # noqa: N802
@@ -208,67 +208,10 @@ class ModNoteEdit(QLineEdit):
             return
         super().keyPressEvent(e)
 
-    def build_context_menu(self):
-        """中文右键菜单（拆出来便于测试；不直接 exec）。"""
-        from PySide6.QtGui import QGuiApplication
-        from PySide6.QtWidgets import QMenu
-        menu = QMenu(self)
-        ro = not self._editing
-        has_sel = self.hasSelectedText()
-        has_text = bool(self.text())
-        try:
-            clip = bool(QGuiApplication.clipboard().text())
-        except Exception:  # noqa: BLE001
-            clip = False
-        self._act_undo = menu.addAction("撤销"); self._act_undo.setEnabled(not ro and self.isUndoAvailable())
-        self._act_redo = menu.addAction("重做"); self._act_redo.setEnabled(not ro and self.isRedoAvailable())
-        menu.addSeparator()
-        self._act_cut = menu.addAction("剪切"); self._act_cut.setEnabled(not ro and has_sel)
-        self._act_copy = menu.addAction("复制"); self._act_copy.setEnabled(has_sel)
-        self._act_paste = menu.addAction("粘贴"); self._act_paste.setEnabled(not ro and clip)
-        self._act_del = menu.addAction("删除"); self._act_del.setEnabled(not ro and has_sel)
-        menu.addSeparator()
-        self._act_all = menu.addAction("全选"); self._act_all.setEnabled(has_text)
-        self._act_clear = menu.addAction("清空备注"); self._act_clear.setEnabled(not ro and has_text)
-        menu._note_actions = {  # type: ignore[attr-defined]
-            a: key for a, key in (
-                (self._act_undo, "undo"), (self._act_redo, "redo"),
-                (self._act_cut, "cut"), (self._act_copy, "copy"),
-                (self._act_paste, "paste"), (self._act_del, "del"),
-                (self._act_all, "all"), (self._act_clear, "clear"),
-            )
-        }
-        return menu
-
     def contextMenuEvent(self, e) -> None:  # noqa: N802
-        menu = self.build_context_menu()
-        acts = getattr(menu, "_note_actions", {})
-        self._menu_open = True
-        try:
-            chosen = menu.exec(e.globalPos())
-        finally:
-            self._menu_open = False
-        act = acts.get(chosen)
-        if act == "undo":
-            self.undo()
-        elif act == "redo":
-            self.redo()
-        elif act == "cut":
-            self.cut()
-        elif act == "copy":
-            self.copy()
-        elif act == "paste":
-            self.paste()
-        elif act == "del":
-            self.del_()
-        elif act == "all":
-            self.selectAll()
-        elif act == "clear":
-            self.clear()
-            self.setFocus(Qt.FocusReason.OtherFocusReason)
-        if self._editing and not self.hasFocus():
-            # 菜单关闭后把焦点还给输入框，继续处于编辑状态
-            self.setFocus(Qt.FocusReason.OtherFocusReason)
+        # 不要右键菜单（编辑中也不弹 Qt 默认的剪切/复制/粘贴菜单），全部走键盘快捷键；
+        # 吞掉事件即可，不影响当前编辑状态与焦点。
+        e.accept()
 
 
 class SideIconButton(QAbstractButton):

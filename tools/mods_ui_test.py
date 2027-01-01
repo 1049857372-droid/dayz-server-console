@@ -117,23 +117,34 @@ check(p_b.normalized_mods() == [] and p_b.normalized_server_mods() == ["@S"],
 check([win.list_preset.item(i).text() for i in range(win.list_preset.count())] == ["@S（仅服务端）"],
       "删除后列表只剩仅服务端模组")
 
-# 6) 备注：双击才进入编辑（平时只读）→ 右键菜单为中文 → 输入保存到 mod_notes.json
+# 6) 备注：双击才进入编辑（平时只读）→ 无右键菜单（右键吞掉）→ 键盘复制/粘贴/退格 → 保存到 mod_notes.json
 row = win.list_preset.itemWidget(win.list_preset.item(0))
 ed0 = row.note_edit
 check(isinstance(ed0, window_v2.ModNoteEdit) and ed0.isReadOnly() and not ed0.is_editing(),
       "备注框默认只读（单击不进入编辑）")
-from PySide6.QtCore import QEvent, QPointF
-from PySide6.QtGui import QKeyEvent, QMouseEvent
+from PySide6.QtCore import QEvent, QPoint, QPointF
+from PySide6.QtGui import QContextMenuEvent, QKeyEvent, QMouseEvent
+from PySide6.QtTest import QTest
 _md = QMouseEvent(QEvent.Type.MouseButtonDblClick, QPointF(4, 4), QPointF(4, 4),
                   Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
 ed0.mouseDoubleClickEvent(_md)
 check(ed0.is_editing() and not ed0.isReadOnly(), "双击备注框进入可编辑状态")
-menu = ed0.build_context_menu()
-mitems = [a.text() for a in menu.actions() if not a.isSeparator()]
-check(mitems == ["撤销", "重做", "剪切", "复制", "粘贴", "删除", "全选", "清空备注"]
-      and all(any("\u4e00" <= ch <= "\u9fff" for ch in t) for t in mitems),
-      f"备注框右键菜单全中文 ({mitems})")
-menu.deleteLater()
+check(not hasattr(ed0, "build_context_menu"), "备注框不再提供右键菜单")
+_cme = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, QPoint(4, 4))
+ed0.contextMenuEvent(_cme)
+check(_cme.isAccepted() and ed0.is_editing() and not ed0.isReadOnly(),
+      "右键被吞掉（不弹菜单、不退出编辑）")
+# 键盘操作：Ctrl+C 复制、Ctrl+V 粘贴、退格删除
+QApplication.clipboard().setText("")
+ed0.setText("备注ABC")
+ed0.selectAll()
+QTest.keyClick(ed0, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+check(QApplication.clipboard().text() == "备注ABC", "Ctrl+C 复制备注文本")
+ed0.setText("")
+QTest.keyClick(ed0, Qt.Key.Key_V, Qt.KeyboardModifier.ControlModifier)
+check(ed0.text() == "备注ABC", "Ctrl+V 粘贴到备注框")
+QTest.keyClick(ed0, Qt.Key.Key_Backspace)
+check(ed0.text() == "备注AB", f"退格删除一个字符 ({ed0.text()!r})")
 ed0.setText("临时内容")
 ed0.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier))
 check((not ed0.is_editing()) and ed0.isReadOnly() and ed0.text() == "",
