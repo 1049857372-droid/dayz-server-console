@@ -717,7 +717,7 @@ def test_ui():
                   "enoch 的 预设乙 改动进入 enoch/备份/预设乙/")
             check(core.map_template(win.ws) == "dayzOffline.enoch", "CFG template 切到 enoch")
 
-            # 「创建链接」只建模组链接：不把地图绑定信息切到刚链接的预设
+            # 「创建链接」用当前预设挂载 = 把地图的绑定预设切到它（绑定到当前地图并设为当前档）
             win._select_func("mods")
             _it_a = None
             for i in range(win.list_presets.count()):
@@ -736,12 +736,13 @@ def test_ui():
             check(win._linked_preset_name() == "预设甲",
                   f"创建链接完成（linked=预设甲）({win._linked_preset_name()})")
             pm.refresh_list(keep="dayzOffline.enoch")
-            check(ss.active_preset("dayzOffline.enoch") == "预设乙"
-                  and ss.has_preset("dayzOffline.enoch", "预设乙")
-                  and not ss.has_preset("dayzOffline.enoch", "预设甲"),
-                  "创建链接不改地图绑定信息：enoch 当前档仍为预设乙、未绑定预设甲")
-            check("当前档" in _row_text(pm, "预设乙") and "未绑定" in _row_text(pm, "预设甲"),
-                  f"更换地图绑定表不随创建链接切换 ({_row_text(pm, '预设乙')} / {_row_text(pm, '预设甲')})")
+            check(ss.active_preset("dayzOffline.enoch") == "预设甲"
+                  and ss.has_preset("dayzOffline.enoch", "预设甲")
+                  and ss.has_preset("dayzOffline.enoch", "预设乙"),
+                  "创建链接后地图绑定预设切到当前预设：预设甲 绑定并成为当前档，预设乙 仍保留已绑定")
+            check("当前档" in _row_text(pm, "预设甲") and "已绑定" in _row_text(pm, "预设乙")
+                  and "未绑定" not in _row_text(pm, "预设甲"),
+                  f"更换地图绑定表切到当前链接的预设 ({_row_text(pm, '预设甲')} / {_row_text(pm, '预设乙')})")
         finally:
             window_v2.QMessageBox.question = orig_q
     finally:

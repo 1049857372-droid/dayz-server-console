@@ -6190,9 +6190,11 @@ class MainWindow(QMainWindow):
                           bind: bool | None = None, map_name: str = "",
                           mission: Path | None = None,
                           exp_dir: Path | None = None) -> bool:
-        """更换地图「绑定所选预设 / 保存并立即生效」时调用：登记预设、记录原版备份并设为当前绑定预设。
+        """创建链接 / 启动服务器 / 更换地图绑定后：只登记「当前绑定预设」并记录原版备份，**不自动替换磁盘配置**。
 
-        只登记与记录原版，**不自动替换磁盘配置**；磁盘配置由配置页顶部「切换至当前预设」手动切。
+        * bind=True（创建链接 / 更换地图「绑定所选预设」/「保存并立即生效」）：把该预设绑定到此地图
+          并设为当前绑定预设（未绑定过的从原版建档）；磁盘配置保持不变，需要时点配置页「切换至当前预设」。
+        * bind=None（启动服务器）：预设已绑定时更新为当前绑定预设；未绑定时不改动现有绑定。
         """
         if not getattr(self, "ws", None) or not self.ws.valid:
             return False
@@ -6313,11 +6315,10 @@ class MainWindow(QMainWindow):
         self._refresh_snapshot_labels()
 
     def _mount_preset(self, p: "core.Preset | None" = None) -> None:
-        """按指定预设重建模组目录链接（「创建链接」调用）。
+        """按指定预设重建模组目录链接（「创建链接」/双击预设调用）。
 
-        ★ 只负责建模组链接并记录 linked_preset：
-          不改地图绑定信息（当前档 / 已绑定列表），不动配置存档，也不自动绑定预设。
-          地图绑定只由「更换地图」页的绑定 / 保存并立即生效，或写配置时的自动登记来改。
+        链接成功后把该预设绑定到当前地图并设为「当前绑定预设」（只登记绑定 + 记录原版备份，
+        不自动替换磁盘配置）；磁盘配置需切换时点配置页顶部「切换至当前预设」。
         """
         if not self.ws.valid:
             self.log("服务器目录未就绪", "error")
@@ -6328,6 +6329,7 @@ class MainWindow(QMainWindow):
             self.log("请先选择预设", "warn")
             return
         p = self.store.get(p.name) or p
+        prev_linked = self._linked_preset_name()
         self.settings.set("active_preset", p.name); self.settings.save()
         self.ws.ensure_dirs()
         def work(progress=None):
@@ -6342,6 +6344,9 @@ class MainWindow(QMainWindow):
             if str(self.settings.get("active_preset", "") or "") == p.name:
                 self._refresh_preset()
             self._build_preset_items()
+            if not r.errors:
+                # 用当前预设创建链接 = 把地图的绑定预设切到它（绑定到当前地图并设为当前档）
+                self._on_preset_loaded(p.name, prev_linked, bind=True)
             self._status_tick()
             self._update_guide()
 
@@ -6394,6 +6399,7 @@ class MainWindow(QMainWindow):
                 self.settings.set("linked_preset", preset.name); self.settings.save()
                 self._build_preset_items()
                 self._refresh_preset()
+                self._on_preset_loaded(preset.name, linked)
                 self._update_guide()
         else:
             where = "服务器根目录" if self.ws.shared_mods_dir else "A_Mods"
