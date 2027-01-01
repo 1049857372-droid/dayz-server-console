@@ -2580,12 +2580,14 @@ class LogsPage(QWidget):
 
 # ---------------------------------------------------------------- 更换地图
 class MapsPage(QWidget):
-    """更换地图：左栏地图列表；右侧绑定信息（预设 / 模组配置 / CFG / 地图核心文件与载具事件）。
+    """更换地图：左栏地图列表；右侧绑定信息（预设 / 模组配置 / CFG / 改动统计）。
+
+    核心文件 · 载具事件与改动文件登记的详情只在「当前绑定的文件夹」页显示。
 
     * 绑定信息 = 地图预设：点「保存并立即生效」→ 把所用的 CFG 的 template 改成该地图，
       套用绑定的模组预设、模组配置文件夹与 CFG 路径，立即生效并长期保存到 maps_v2.json；
     * 地图配置存档点（地图为大）：每张地图可绑定多个预设，各自一份地图配置档；
-      本页只展示绑定/初始档/核心文件/载具事件等概况。
+      本页只展示绑定/初始档/改动统计概况。
     """
 
     def __init__(self, win: "MainWindow") -> None:
@@ -2637,8 +2639,9 @@ class MapsPage(QWidget):
         self.btn_detail.setFixedHeight(24)
         self.btn_detail.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_detail.setToolTip(
-            "查看当前选中预设登记了哪些文件：\n"
-            "跳到「当前绑定的文件夹」页，看绑定预设与地图配置文件夹 / 模组配置文件夹里改过的文件")
+            "查看当前选中预设的详情：\n"
+            "跳到「当前绑定的文件夹」页——地图核心文件 · 载具事件、\n"
+            "当前预设所有改动文件的登记（地图配置 / 模组配置，用于备份还原）")
         self.btn_detail.clicked.connect(self._show_bind_detail)
         p_bind.head_lay.addWidget(self.btn_detail)
         self.lbl_current = QLabel("当前生效地图：—")
@@ -2653,7 +2656,8 @@ class MapsPage(QWidget):
         p_bind.body.addWidget(lbl_pt)
         self.list_bound = QListWidget()
         self.list_bound.setObjectName("presetList")
-        self.list_bound.setMinimumHeight(150)
+        self.list_bound.setMinimumHeight(210)
+        self.list_bound.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.list_bound.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.list_bound.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.list_bound.setToolTip(
@@ -2705,22 +2709,8 @@ class MapsPage(QWidget):
         self.ed_profiles.textChanged.connect(lambda _t: self._on_binding_edited())
         self.ed_cfg.textChanged.connect(lambda _t: self._on_binding_edited())
 
-        # ---- 当前地图核心文件 + 载具事件（卡片） ----
-        core_box = QFrame()
-        core_box.setObjectName("pathChip")
-        core_box.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        cbl = QVBoxLayout(core_box)
-        cbl.setContentsMargins(10, 8, 10, 8)
-        cbl.setSpacing(4)
-        lbl_core_title = QLabel("当前地图核心文件 · 载具事件")
-        lbl_core_title.setObjectName("chipKey")
-        self.lbl_core = QLabel("—")
-        self.lbl_core.setObjectName("dirVal")
-        self.lbl_core.setWordWrap(True)
-        self.lbl_core.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        cbl.addWidget(lbl_core_title)
-        cbl.addWidget(self.lbl_core)
-        p_bind.body.addWidget(core_box)
+        # 说明：核心文件 / 载具事件与改动文件登记的详情只在「当前绑定的文件夹」页显示，
+        # 本页不再重复放卡片，空间留给上面的「模组预设」表。
 
         # ---- 当前档改动统计（相对初始档） ----
         self.lbl_snap = QLabel("")
@@ -2815,7 +2805,7 @@ class MapsPage(QWidget):
         self._sync_save_state()
 
     def refresh_snapshot_info(self) -> None:
-        """刷新右侧「绑定预设 / 核心文件 / 载具事件 / 存档点」概况。"""
+        """刷新右侧「绑定预设 / 改动统计」概况（核心文件与改动登记详情在「当前绑定的文件夹」页）。"""
         try:
             self._update_snapshot_info(self._selected_map() or self._last_map)
         except Exception:  # noqa: BLE001
@@ -2828,14 +2818,13 @@ class MapsPage(QWidget):
         if not map_name:
             self.lbl_bound.setText("绑定预设：—")
             self.lbl_bound.setToolTip("")
-            self.lbl_core.setText("未选择地图")
             self.lbl_snap.setText("")
             self._fill_bound_list("", None, [], "")
             return
         mission = core.mission_dir_for(ws, map_name)
         if store is None:
             self.lbl_bound.setText("绑定预设：—")
-            self.lbl_core.setText("存档点不可用")
+            self.lbl_snap.setText("存档点不可用（snap_store 未初始化）")
             self._fill_bound_list("", None, [], "")
             return
         bound = store.bound_presets(map_name)
@@ -2864,11 +2853,6 @@ class MapsPage(QWidget):
             tips.append(f"预设备份「{p}」{mark}：{len(meta.get('files') or [])} 个改动文件，"
                         f"更新时间 {meta.get('saved_at') or '—'}")
         self.lbl_bound.setToolTip("\n".join(tips))
-        try:
-            summ = snapshots.core_summary(mission)
-            self.lbl_core.setText(snapshots.format_core_summary(summ))
-        except Exception as exc:  # noqa: BLE001
-            self.lbl_core.setText(f"读取核心文件失败：{exc}")
         if active and has_init:
             d = store.diff_map(map_name, mission)
             detail = snapshots.diff_text(d).replace("\n", "；")
@@ -3972,7 +3956,9 @@ class DirsPage(QWidget):
 
     1. 当前绑定的文件夹：5 个固定目录（标签固定，路径随设置/覆盖实时解析）——单击一行打开对应文件夹，点「复制」复制路径；
     2. 绑定预设：当前挂载预设（或从「更换地图 · 详细信息」点进来查看的预设）与档位状态；
-    3. 地图配置文件夹 / 模组配置文件夹：通过软件改过的文件（相对初始档 新增 / 修改 / 删除）登记在这里。
+    3. 地图核心文件 · 载具事件：当前地图的核心文件 / MOD 目录 / 事件概况（更换地图页只留概况入口）；
+    4. 配置改动登记：当前预设所有改动文件的登记（地图配置文件夹 / 模组配置文件夹，相对初始档新增 / 修改 / 删除），
+       附登记汇总与备份目录，用于备份还原。
     """
 
     ORDER = DirsPopup.ORDER
@@ -4056,8 +4042,19 @@ class DirsPage(QWidget):
         p2.body.addWidget(self.lbl_detail_sub)
         lay.addWidget(p2)
 
-        # ---- 3) 配置改动登记：地图配置文件夹 / 模组配置文件夹 ----
-        p3 = Panel("配置改动登记", "通过软件改过的文件登记在这里（相对初始档：+ 新增 / ~ 修改 / - 删除）", icon="sliders")
+        # ---- 2.5) 地图核心文件 · 载具事件（详情只在「绑定文件夹」页显示，更换地图页不再重复） ----
+        p_core = Panel("地图核心文件 · 载具事件",
+                       "当前地图的核心文件 · MOD 目录 · 载具 / 动物 / 丧尸事件", icon="map")
+        self.lbl_core = QLabel("—")
+        self.lbl_core.setObjectName("dirVal")
+        self.lbl_core.setWordWrap(True)
+        self.lbl_core.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        p_core.body.addWidget(self.lbl_core)
+        lay.addWidget(p_core)
+
+        # ---- 3) 配置改动登记：地图配置文件夹 / 模组配置文件夹（记录当前预设所有改动文件，用于备份还原） ----
+        p3 = Panel("配置改动登记",
+                   "当前预设所有改动文件的登记（用于备份还原）· + 新增 / ~ 修改 / - 删除", icon="sliders")
         self.detail_caps: dict[str, QLabel] = {}
         self.detail_lists: dict[str, QListWidget] = {}
         for key, title in (("mapcfg", "地图配置文件夹"), ("modcfg", "模组配置文件夹")):
@@ -4074,6 +4071,12 @@ class DirsPage(QWidget):
             p3.body.addWidget(lst)
             self.detail_caps[key] = cap
             self.detail_lists[key] = lst
+        # 登记汇总：当前预设所有改动文件（地图配置 + 模组配置）与备份位置，用于备份还原
+        self.lbl_registry = QLabel("")
+        self.lbl_registry.setObjectName("hintText")
+        self.lbl_registry.setWordWrap(True)
+        self.lbl_registry.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        p3.body.addWidget(self.lbl_registry)
         lay.addWidget(p3)
         lay.addStretch(1)
 
@@ -4119,6 +4122,28 @@ class DirsPage(QWidget):
             return self._focus_preset, (self._focus_map or cur_map), cur_preset
         return cur_preset, cur_map, cur_preset
 
+    def _refresh_core_summary(self, map_name: str) -> None:
+        """刷新「地图核心文件 · 载具事件」面板（原更换地图页的卡片内容）。"""
+        win = self.win
+        if not map_name:
+            self.lbl_core.setText("未选择地图（先在「更换地图」选一张地图）")
+            self.lbl_core.setToolTip("")
+            return
+        try:
+            mission = core.mission_dir_for(win.ws, map_name)
+        except Exception:  # noqa: BLE001
+            mission = None
+        try:
+            summ = snapshots.core_summary(mission)
+            self.lbl_core.setText(snapshots.format_core_summary(summ))
+        except Exception as exc:  # noqa: BLE001
+            self.lbl_core.setText(f"读取核心文件失败：{exc}")
+            return
+        tips = [f"地图：{map_name}", f"任务目录：{mission or '（不存在）'}"]
+        if mission is not None:
+            tips.append(f"备份目录：{Path(mission) / snapshots.BACKUP_DIR_NAME}")
+        self.lbl_core.setToolTip("\n".join(tips))
+
     @staticmethod
     def _tier_text(info: dict, what: str) -> str:
         if not info.get("bound"):
@@ -4130,6 +4155,11 @@ class DirsPage(QWidget):
         win = self.win
         store = getattr(win, "snap_store", None)
         preset, map_name, cur_preset = self._detail_target()
+        # 核心文件 · 载具事件：不管有没有选预设都按当前选中的地图刷新
+        try:
+            self._refresh_core_summary(map_name)
+        except Exception as exc:  # noqa: BLE001
+            self.lbl_core.setText(f"读取核心文件失败：{exc}")
         focusing = bool(self._focus_preset)
         changed = focusing and preset != cur_preset
         try:
@@ -4147,6 +4177,8 @@ class DirsPage(QWidget):
                 caps[key].setText(f"{title} · 未登记（没有选择预设）")
                 lists[key].clear()
                 lists[key].setVisible(False)
+            self.lbl_registry.setText("登记汇总：未选择预设")
+            self.lbl_registry.setToolTip("")
             return
 
         self.lbl_detail_title.setText(f"{'查看预设' if focusing else '当前预设'}：{preset}")
@@ -4156,6 +4188,8 @@ class DirsPage(QWidget):
                 caps[key].setText(f"{title} · 不可用")
                 lists[key].clear()
                 lists[key].setVisible(False)
+            self.lbl_registry.setText("登记汇总：存档点不可用")
+            self.lbl_registry.setToolTip("")
             return
         try:
             rep = snapshots.preset_changes(store, map_name, preset)
@@ -4165,6 +4199,8 @@ class DirsPage(QWidget):
                 caps[key].setText(f"{title} · 读取失败")
                 lists[key].clear()
                 lists[key].setVisible(False)
+            self.lbl_registry.setText(f"登记汇总：读取失败（{exc}）")
+            self.lbl_registry.setToolTip("")
             return
 
         mc = rep.get("modcfg") or {}
@@ -4223,6 +4259,53 @@ class DirsPage(QWidget):
                 lst.setVisible(True)
             else:
                 lst.setVisible(False)
+
+        # 登记汇总：当前预设所有改动文件（地图配置 + 模组配置）与备份位置，用于备份还原
+        try:
+            win2 = self.win
+            _cm, mission_now, exp_now = win2._snap_paths()
+            if not mission_now and map_name:
+                mission_now = core.mission_dir_for(win2.ws, map_name)
+            n0_map = len(store.meta(map_name, snapshots.INITIAL_KEY, mission_now)
+                         .get("files") or []) if map_name else 0
+            n0_mod = len(store.modcfg_meta(snapshots.INITIAL_KEY, exp_now).get("files") or [])
+            a = m = r = 0
+            for key in ("mapcfg", "modcfg"):
+                d = (rep.get(key) or {}).get("diff") or {}
+                a += len(d.get("added") or [])
+                m += len(d.get("modified") or [])
+                r += len(d.get("removed") or [])
+            tot = a + m + r
+            if tot:
+                self.lbl_registry.setText(
+                    f"登记汇总：当前预设共登记 {tot} 个改动文件（+{a} 新增 · ~{m} 修改 · -{r} 删除）"
+                    f" ｜ 原版备份 地图 {n0_map} 个 / 模组 {n0_mod} 个文件 ｜ 用于备份还原")
+            else:
+                self.lbl_registry.setText(
+                    f"登记汇总：当前预设暂无改动文件登记 ｜ 原版备份 地图 {n0_map} 个 / 模组 {n0_mod} 个文件"
+                    " ｜ 通过软件修改配置后会自动登记，用于备份还原")
+            reg_tips = [
+                f"预设：{preset} ｜ 地图：{map_name or '未选择'}",
+                "改动文件登记（用于备份还原）：新增 = 初始档没有、本预设新增；修改 = 本预设改过；删除 = 本预设删掉",
+            ]
+            for key, title in (("mapcfg", "地图配置"), ("modcfg", "模组配置")):
+                d = (rep.get(key) or {}).get("diff") or {}
+                if (rep.get(key) or {}).get("bound"):
+                    reg_tips.append(
+                        f"{title}：改动 {int(d.get('count') or 0)} 个（+{len(d.get('added') or [])} "
+                        f"~{len(d.get('modified') or [])} -{len(d.get('removed') or [])}）")
+                else:
+                    reg_tips.append(f"{title}：未登记")
+            if mission_now:
+                reg_tips.append(f"地图配置备份目录：{Path(mission_now) / snapshots.BACKUP_DIR_NAME}"
+                                f"（原版/ 与 各预设文件夹）")
+            if exp_now:
+                reg_tips.append(f"模组配置备份目录：{Path(exp_now) / snapshots.BACKUP_DIR_NAME}"
+                                f"（原版/ 与 各预设文件夹）")
+            self.lbl_registry.setToolTip("\n".join(reg_tips))
+        except Exception as exc:  # noqa: BLE001
+            self.lbl_registry.setText(f"登记汇总：计算失败（{exc}）")
+            self.lbl_registry.setToolTip("")
 
     def _copy(self, key: str) -> None:
         path = str(self.paths.get(key, "") or "")

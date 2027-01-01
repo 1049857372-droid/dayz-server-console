@@ -168,8 +168,11 @@ def test_ui() -> None:
         check(hasattr(pm, "btn_detail") and pm.btn_detail.text() == "详细信息",
               "绑定信息里有「详细信息」按钮")
         panels = [p.title.text() for p in pd.findChildren(window_v2.Panel)]
-        check(panels[:3] == ["当前绑定的文件夹", "绑定预设", "配置改动登记"],
-              f"文件夹页三大分类：当前绑定文件夹 / 绑定预设 / 配置改动登记 ({panels[:3]})")
+        check(panels[:4] == ["当前绑定的文件夹", "绑定预设", "地图核心文件 · 载具事件", "配置改动登记"],
+              f"文件夹页分类：当前绑定文件夹 / 绑定预设 / 地图核心文件·载具事件 / 配置改动登记 ({panels[:4]})")
+        check("cfgeconomycore.xml" in pd.lbl_core.text() and "载具事件" in pd.lbl_core.text(),
+              f"文件夹页显示地图核心文件与载具事件 ({pd.lbl_core.text()[:40]})")
+        check(not hasattr(pm, "lbl_core"), "更换地图页不再显示核心文件卡片")
         check("地图配置文件夹" in pd.detail_caps["mapcfg"].text()
               and "模组配置文件夹" in pd.detail_caps["modcfg"].text(),
               f"第三分类含 地图配置文件夹 / 模组配置文件夹 两节 ({pd.detail_caps['mapcfg'].text()})")
@@ -254,6 +257,10 @@ def test_ui() -> None:
               f"地图配置改动清单：+ 新增 / ~ 修改 / - 删除 ({rows_m})")
         cap_mod = pd.detail_caps["modcfg"].text()
         check("改动 2 个" in cap_mod, f"模组配置文件夹登记 2 个改动 ({cap_mod})")
+        reg = pd.lbl_registry.text()
+        check("共登记 5 个改动文件" in reg and "+2 新增" in reg and "~2 修改" in reg and "-1 删除" in reg
+              and "备份还原" in reg,
+              f"登记汇总：当前预设所有改动文件（地图+模组）用于备份还原 ({reg})")
         lst_c = pd.detail_lists["modcfg"]
         rows_c = [lst_c.item(i).text() for i in range(lst_c.count())]
         check(rows_c == ["+  Market/New.json", "~  Market/Food.json"],
@@ -292,7 +299,7 @@ def test_ui() -> None:
         pd.set_focus_preset("预设乙", "dayzOffline.chernarusplus")
         win._select_func("mods")
         check(pd._focus_preset == "", "切到其它页面后清除「查看指定预设」状态")
-        print("[PASS] ui: 详细信息按钮 / 三大分类 / 改动登记 / 回到当前预设")
+        print("[PASS] ui: 详细信息按钮 / 四大分类（含核心文件·载具事件）/ 改动登记汇总 / 回到当前预设")
     finally:
         window_v2.QMessageBox.question = orig_q
         try:

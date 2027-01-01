@@ -546,7 +546,13 @@ def test_ui():
                 if pm.list_bound.item(i).data(Qt.ItemDataRole.UserRole) == name:
                     return pm.list_bound.item(i).text()
             return ""
-        check(hasattr(pm, "lbl_core") and hasattr(pm, "lbl_snap"), "绑定信息里有核心文件/载具事件与备份统计")
+        pd0 = win.page_dirs
+        check(not hasattr(pm, "lbl_core") and hasattr(pm, "lbl_snap"),
+              "更换地图页已去掉核心文件卡片，只留改动统计")
+        check(hasattr(pd0, "lbl_core") and hasattr(pd0, "lbl_registry"),
+              "「当前绑定的文件夹」页有地图核心文件/载具事件与改动登记汇总")
+        check(pm.list_bound.minimumHeight() >= 200,
+              f"模组预设表已拉长（最小高 {pm.list_bound.minimumHeight()}）")
 
         win._select_func("map")
         pm.refresh_list()
@@ -558,8 +564,9 @@ def test_ui():
                 break
         check(item is not None, "地图列表含 dayzOffline.chernarusplus")
         pm._on_map_clicked(item)
-        check("cfgeconomycore.xml" in pm.lbl_core.text() and "载具事件" in pm.lbl_core.text(),
-              "绑定信息显示当前地图核心文件与载具事件")
+        pd0._refresh_core_summary("dayzOffline.chernarusplus")
+        check("cfgeconomycore.xml" in pd0.lbl_core.text() and "载具事件" in pd0.lbl_core.text(),
+              "绑定文件夹页显示当前地图核心文件与载具事件")
         check("未绑定" in pm.lbl_bound.text(), f"初始显示未绑定 ({pm.lbl_bound.text()})")
 
         # 没有预设时：「切换至当前预设」置灰（地图配置页 / 模组配置页）
