@@ -1264,134 +1264,6 @@ class PresetLoadDialog(QDialog):
         lay.addLayout(bar)
 
 
-class AddModsDialog(QDialog):
-    """向当前预设新增模组：勾选主模组源 / 自定义模组源里的 @ 模组，或浏览选择模组文件夹。
-
-    ★ 只接受位于「主模组源」或「自定义模组源」里的模组文件夹：
-      在源里 → 加入预设；不在源里 → 弹窗提醒（不加入）。
-      因为预设只保存「@文件夹名」，链接时按名字到模组源里查找，源外的目录挂不上。
-    """
-
-    def __init__(self, repos: list[Path], existing: list[str], parent=None) -> None:
-        super().__init__(parent)
-        self.repos = [Path(r) for r in repos]
-        self._existing = set(core.Preset.norm_list(existing))
-        self.setWindowTitle("新增模组到预设")
-        self.setMinimumSize(520, 440)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(22, 18, 22, 16)
-        lay.setSpacing(10)
-        t = QLabel("新增模组")
-        t.setObjectName("sectionTitle")
-        lay.addWidget(t)
-        src_names = []
-        if self.repos:
-            src_names.append(f"主模组源：{self.repos[0]}")
-        if len(self.repos) > 1:
-            src_names.append(f"自定义模组源：{self.repos[1]}")
-        sub = QLabel(
-            ("\n".join(src_names) if src_names else "（还没设置模组源）")
-            + "\n勾选要加入当前预设的 @ 模组；也可点「浏览选择模组文件夹…」直接选源里的某个 @ 文件夹。"
-        )
-        sub.setObjectName("wizardLead")
-        sub.setWordWrap(True)
-        lay.addWidget(sub)
-
-        self.list = QListWidget()
-        self.list.setObjectName("modList")
-        seen: set[str] = set()
-        for i, repo in enumerate(self.repos):
-            for n in core.list_repo_mods(repo):
-                if n in seen or n in self._existing:
-                    continue
-                seen.add(n)
-                label = n + ("    （自定义模组源）" if i > 0 else "")
-                self._append_item(n, label)
-        if self.list.count() == 0:
-            it = QListWidgetItem("（模组源里没有可新增的模组；可点下方浏览选择文件夹）")
-            it.setFlags(Qt.ItemFlag.NoItemFlags)
-            self.list.addItem(it)
-        lay.addWidget(self.list, 1)
-
-        row = QHBoxLayout()
-        b_browse = _btn("浏览选择模组文件夹…")
-        b_browse.setToolTip("选择主模组源或自定义模组源里的 @ 模组文件夹（源外面的目录会被拒绝并提醒）")
-        b_browse.clicked.connect(self._browse)
-        row.addWidget(b_browse)
-        row.addStretch(1)
-        lay.addLayout(row)
-
-        bar = QHBoxLayout()
-        bar.addStretch(1)
-        b_cancel = _btn("取消"); b_cancel.clicked.connect(self.reject)
-        self.btn_ok = _btn("添加到预设", "primary")
-        self.btn_ok.clicked.connect(self.accept)
-        bar.addWidget(b_cancel); bar.addWidget(self.btn_ok)
-        lay.addLayout(bar)
-
-    def _append_item(self, name: str, label: str) -> None:
-        it = QListWidgetItem(label)
-        it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsSelectable)
-        it.setCheckState(Qt.CheckState.Unchecked)
-        it.setData(Qt.ItemDataRole.UserRole, name)
-        self.list.addItem(it)
-
-    def _source_of(self, folder: Path) -> Path | None:
-        """判断文件夹是否位于某个已配置模组源里（直接子目录）。"""
-        try:
-            parent = folder.resolve().parent
-        except OSError:
-            return None
-        for r in self.repos:
-            try:
-                if r.resolve() == parent:
-                    return r
-            except OSError:
-                continue
-        return None
-
-    def _browse(self) -> None:
-        d = QFileDialog.getExistingDirectory(self, "选择 @ 模组文件夹（须在模组源里）",
-                                             str(self.repos[0]) if self.repos else str(Path.home()))
-        if not d:
-            return
-        folder = Path(d)
-        if self._source_of(folder) is None:
-            QMessageBox.warning(
-                self, "不在模组源里",
-                f"所选文件夹不在模组源或自定义模组源里，无法加入预设：\n{folder}\n\n"
-                f"请选择主模组源或自定义模组源里的 @ 模组文件夹；\n"
-                f"或者先把这个文件夹放进模组源，或在「设置」里把它所在目录设为自定义模组源。",
-            )
-            return
-        name = folder.name
-        if not name.startswith("@"):
-            QMessageBox.warning(self, "不是 @ 模组文件夹",
-                                f"模组文件夹名需要以 @ 开头：\n{folder}")
-            return
-        if name in self._existing:
-            QMessageBox.information(self, "已在预设里", f"「{name}」已经在当前预设的模组清单里了。")
-            return
-        for i in range(self.list.count()):
-            it = self.list.item(i)
-            if it.data(Qt.ItemDataRole.UserRole) == name:
-                it.setCheckState(Qt.CheckState.Checked)
-                self.list.scrollToItem(it)
-                return
-        self._append_item(name, name)
-        it = self.list.item(self.list.count() - 1)
-        it.setCheckState(Qt.CheckState.Checked)
-        self.list.scrollToItem(it)
-
-    def chosen(self) -> list[str]:
-        out: list[str] = []
-        for i in range(self.list.count()):
-            it = self.list.item(i)
-            if it.data(Qt.ItemDataRole.UserRole) and it.checkState() == Qt.CheckState.Checked:
-                out.append(str(it.data(Qt.ItemDataRole.UserRole)))
-        return out
-
-
 class ServerModsDialog(QDialog):
     """手动链接服务端模组：勾选模组源里的 @ 模组，或直接浏览选择任意位置的模组文件夹。
 
@@ -5043,7 +4915,7 @@ class MainWindow(QMainWindow):
         bar1 = QHBoxLayout(); bar1.setSpacing(8)
         bar1.setContentsMargins(0, 8, 0, 0)
         self.btn_add_mod = _btn("添加模组"); self.btn_add_mod.clicked.connect(self._add_mods_dialog)
-        self.btn_add_mod.setToolTip("从主模组源 / 自定义模组源里勾选 @ 模组加入当前预设")
+        self.btn_add_mod.setToolTip("直接弹文件夹选择框，选一个 @ 模组文件夹加入当前预设（须在主模组源 / 自定义模组源里）")
         self.btn_link = _btn("创建链接", "primary"); self.btn_link.clicked.connect(self._link_preset)
         self.btn_link.setToolTip("按当前选中预设，在模组目录创建/替换链接（只建链接，不复制文件）")
         b_unmount = _btn("拆除全部链接"); b_unmount.clicked.connect(self._unmount_all)
@@ -5411,14 +5283,32 @@ class MainWindow(QMainWindow):
         self.log(f"已保存备注：{mod}" if txt.strip() else f"已清除备注：{mod}",
                  "ok" if txt.strip() else "dim")
 
+    def _mod_source_of(self, folder: Path) -> Path | None:
+        """判断文件夹是否位于某个已配置模组源里（直接子目录）。"""
+        try:
+            parent = Path(folder).resolve().parent
+        except OSError:
+            return None
+        for r in getattr(self, "repos", []) or []:
+            try:
+                if Path(r).resolve() == parent:
+                    return Path(r)
+            except OSError:
+                continue
+        return None
+
     def _add_mods_dialog(self) -> None:
-        """右键空白处「新增模组」：从模组源（主源 / 自定义源）里挑模组加入当前预设。"""
+        """点「添加模组」/ 右键「新增模组」：直接弹系统文件夹选择框，选一个 @ 模组文件夹加入当前预设。
+
+        ★ 只接受位于「主模组源」或「自定义模组源」里的模组文件夹：
+          在源里 → 加入预设；不在源里 → 弹窗拒绝（不加入）。
+          因为预设只保存「@文件夹名」，链接时按名字到模组源里查找，源外的目录挂不上。
+        """
         p = self._current_preset()
         if p is None:
             self.log("请先选择或添加预设，再新增模组", "warn")
             return
-        existing = list(p.normalized_mods()) + list(p.normalized_server_mods())
-        repos = [r for r in self.repos if r.is_dir()]
+        repos = [Path(r) for r in self.repos if Path(r).is_dir()]
         if not repos:
             QMessageBox.warning(
                 self, "还没设置模组源",
@@ -5426,14 +5316,33 @@ class MainWindow(QMainWindow):
                 "或在首次设置向导里填写；需要第二个位置时再填「自定义模组源（选填）」。",
             )
             return
-        dlg = AddModsDialog(repos, existing, self)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
+        start = str(getattr(self, "_last_add_mod_dir", "") or "")
+        if not start or not Path(start).is_dir():
+            start = str(repos[0])
+        d = QFileDialog.getExistingDirectory(
+            self, "选择 @ 模组文件夹（须在主模组源或自定义模组源里）", start)
+        if not d:
             return
-        picked = dlg.chosen()
-        if not picked:
-            self.log("没有勾选要新增的模组", "warn")
+        folder = Path(d)
+        self._last_add_mod_dir = str(folder.parent)
+        if self._mod_source_of(folder) is None:
+            QMessageBox.warning(
+                self, "不在模组源里",
+                f"所选文件夹不在主模组源或自定义模组源里，无法加入预设：\n{folder}\n\n"
+                f"请选择模组源里的 @ 模组文件夹；\n"
+                f"或者先把这个文件夹放进模组源，或在「设置」里把它所在目录设为自定义模组源。",
+            )
             return
-        self._add_mods_to_current(picked)
+        name = folder.name
+        if not name.startswith("@"):
+            QMessageBox.warning(self, "不是 @ 模组文件夹",
+                                f"模组文件夹名需要以 @ 开头：\n{folder}")
+            return
+        have = set(p.normalized_mods()) | set(p.normalized_server_mods())
+        if name in have:
+            QMessageBox.information(self, "已在预设里", f"「{name}」已经在当前预设的模组清单里了。")
+            return
+        self._add_mods_to_current([name])
 
     def _add_mods_to_current(self, picked: list[str]) -> None:
         """把选中的模组名加入当前预设（客户端模组），并同步写回预设文件。"""

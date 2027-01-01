@@ -159,23 +159,44 @@ win._refresh_preset()
 row2 = win.list_preset.itemWidget(win.list_preset.item(0))
 check(row2.note_edit.text() == "只给服务端用的测试模组", "刷新后备注仍在输入框里")
 
-# 7) 空白处右键「新增模组」：只接受在模组源 / 自定义模组源里的路径
-dlg = window_v2.AddModsDialog([repo, custom], ["@B"], win)
-names = [dlg.list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(dlg.list.count())]
-check("@BM_CAJAN" in names and "@A" in names and "@B" not in names,
-      f"新增对话框列出两个源里未加入的模组 ({names})")
-check(dlg._source_of(custom / "@BM_CAJAN") == custom, "自定义模组源里的文件夹判定为源内")
-check(dlg._source_of(repo / "@A") == repo, "主模组源里的文件夹判定为源内")
+# 7) 「添加模组」/ 空白处右键「新增模组」：直接弹系统文件夹选择框，只接受模组源 / 自定义模组源里的路径
+check(not hasattr(window_v2, "AddModsDialog"),
+      "新增模组不再弹自绘勾选对话框（直接用系统文件夹选择框）")
+check(win._mod_source_of(custom / "@BM_CAJAN") == custom, "自定义模组源里的文件夹判定为源内")
+check(win._mod_source_of(repo / "@A") == repo, "主模组源里的文件夹判定为源内")
 outside = tmp / "源外模组" / "@Out"; outside.mkdir(parents=True)
-check(dlg._source_of(outside) is None, "源外文件夹判定为不在模组源（会弹窗提醒）")
-for i in range(dlg.list.count()):
-    it = dlg.list.item(i)
-    if it.data(Qt.ItemDataRole.UserRole) == "@BM_CAJAN":
-        it.setCheckState(Qt.CheckState.Checked)
-check(dlg.chosen() == ["@BM_CAJAN"], f"勾选后返回所选模组 ({dlg.chosen()})")
-dlg.deleteLater()
+check(win._mod_source_of(outside) is None, "源外文件夹判定为不在模组源（会弹窗提醒）")
+not_at = repo / "NotAtFolder"; not_at.mkdir()
+_orig_getdir = window_v2.QFileDialog.getExistingDirectory
+_orig_warn = window_v2.QMessageBox.warning
+_orig_info = window_v2.QMessageBox.information
+_warns, _infos = [], []
+window_v2.QMessageBox.warning = staticmethod(lambda *a, **k: _warns.append(str(a[1])))
+window_v2.QMessageBox.information = staticmethod(lambda *a, **k: _infos.append(str(a[1])))
+try:
+    window_v2.QFileDialog.getExistingDirectory = staticmethod(lambda *a, **k: str(outside))
+    win._add_mods_dialog()
+    check(bool(_warns) and _warns[-1] == "不在模组源里", f"选源外文件夹被拒绝并弹窗 ({_warns})")
+    window_v2.QFileDialog.getExistingDirectory = staticmethod(lambda *a, **k: str(not_at))
+    win._add_mods_dialog()
+    check(_warns[-1] == "不是 @ 模组文件夹", f"选非 @ 文件夹被拒绝 ({_warns})")
+    window_v2.QFileDialog.getExistingDirectory = staticmethod(lambda *a, **k: str(custom / "@BM_CAJAN"))
+    win._add_mods_dialog()
+    p_b = win.store.get("预设乙")
+    check("@BM_CAJAN" in p_b.normalized_mods(),
+          f"文件夹选择框选中 @BM_CAJAN 直接加入预设 ({p_b.normalized_mods()})")
+    win._add_mods_dialog()
+    check(bool(_infos) and _infos[-1] == "已在预设里", f"已在预设里的模组再次添加弹提示 ({_infos})")
+    before = list(win.store.get("预设乙").normalized_mods())
+    window_v2.QFileDialog.getExistingDirectory = staticmethod(lambda *a, **k: "")
+    win._add_mods_dialog()
+    check(win.store.get("预设乙").normalized_mods() == before, "取消文件夹选择不写入预设")
+finally:
+    window_v2.QFileDialog.getExistingDirectory = _orig_getdir
+    window_v2.QMessageBox.warning = _orig_warn
+    window_v2.QMessageBox.information = _orig_info
 
-# 新增接口本身（对话框 exec 由人点，这里验证同步逻辑：把勾选结果写回预设）
+# 新增接口本身（文件选择框由人点，这里再直接验证同步逻辑）
 win._add_mods_to_current(["@BM_CAJAN"])
 p_b = core.PresetStore(data).get("预设乙")
 check("@BM_CAJAN" in p_b.normalized_mods(), "新增模组同步写回预设")
@@ -268,7 +289,7 @@ try:
     win.btn_add_mod.click()
 finally:
     win._add_mods_dialog = _orig_dlg
-check(_clicked == ["add"], "点「添加模组」打开新增模组对话框")
+check(_clicked == ["add"], "点「添加模组」调起新增模组入口（系统文件夹选择框）")
 
 # 当前激活预设甲（@A、@B）
 win._refresh_preset()
