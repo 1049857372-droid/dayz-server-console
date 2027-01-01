@@ -10,7 +10,8 @@
   ★ 每个路径都可在设置里单独覆盖。
 * 模组源 = DayZ\\!Workshop（兼容旧「模组」目录）：加载预设→扫描实体→建 junction；
 * 切预设 = 重建 A_Mods / A_ServerMods 链接（不再需要卸载区 / 初始化）；
-* 启动参数全内置，1.30 铁律：绝不传 -mission=。
+* 启动参数全内置：独立模式用 -mission=<工作区地图目录> 读工作区副本；
+  服务器模式不传 -mission=，由 serverDZ.cfg 的 template 在服务器里解析。
 """
 from __future__ import annotations
 
@@ -1168,7 +1169,14 @@ def unmount_all(ws: Workspace) -> ApplyReport:
 
 # ---------------------------------------------------------------- 启动参数
 def build_server_cmd(ws: Workspace, port: str = "2302") -> list[str]:
-    """拼装启动命令。★ 绝不传 -mission=；任务由 CFG 的 template 决定。
+    """拼装启动命令。
+
+    * 独立模式（internal）：追加 `-mission=<工作区地图目录绝对路径>`，让服务端
+      直接加载工作区 mpmissions\\<template> 这份【副本】，存档也写到工作区
+      （不再往服务器 mpmissions 建 junction）。不能只传模板名
+      `-mission=dayzOffline.xxx`——1.30 会因此找不到 $mission: 下的经济核心文件。
+    * 服务器模式（server）：不传 -mission=，任务由 serverDZ.cfg 的 template
+      在服务器根目录的 mpmissions 下解析。
 
     server 模式下两类模组同挂服务器根目录：全部以 -mod= 加载（传统方式），
     不传 -serverMod=，避免同一批模组被重复传入两个参数。
@@ -1180,6 +1188,12 @@ def build_server_cmd(ws: Workspace, port: str = "2302") -> list[str]:
         f"-profiles={ws.profiles_dir}",
         f"-port={port or '2302'}",
     ]
+    if ws.mode == MODE_INTERNAL:
+        tpl = map_template(ws)
+        if tpl:
+            mission = ws.missions_dir / tpl
+            if mission.is_dir() and not is_link(mission):
+                cmd.append(f"-mission={mission}")
     if ws.shared_mods_dir:
         if mods:
             cmd.append("-mod=" + ";".join(mods))
@@ -1287,11 +1301,14 @@ def _mission_copy_ignore(directory: str, names: list[str]) -> set[str]:
 
 
 def server_mission_folders(ws: Workspace) -> list[str]:
-    """服务器 mpmissions 下含 db 的地图任务目录名。"""
+    """服务器 mpmissions 下含 db 的真实地图任务目录名（junction / 符号链接不算）。"""
     d = ws.server_root / MISSIONS_DIR
     if not d.is_dir():
         return []
-    return sorted((p.name for p in _safe_iter(d) if p.is_dir() and (p / "db").is_dir()), key=str.casefold)
+    return sorted(
+        (p.name for p in _safe_iter(d) if p.is_dir() and not is_link(p) and (p / "db").is_dir()),
+        key=str.casefold,
+    )
 
 
 def map_template(ws: Workspace) -> str:
@@ -1518,6 +1535,12 @@ def apply_map(settings: Settings, preset_store: PresetStore, map_name: str,
                 report.changes.append(f"地图任务：工作区缺少 {map_name}，已从服务器复制 → {dst}")
             except OSError as exc:
                 report.errors.append(f"复制地图失败：{exc}")
+        elif not dst.is_dir():
+            report.missing.append(f"地图任务:{map_name}")
+            report.changes.append(
+                f"地图任务缺失：「{map_name}」在工作区和服务器 mpmissions 里都找不到，"
+                f"请先把地图任务文件夹放进服务器 mpmissions"
+            )
 
     # 绑定里的模组预设 → 立即创建/替换模组链接（保留手动服务端模组）
     if preset is not None:
@@ -1554,6 +1577,8 @@ def copy_server_missions_to_workspace(ws: Workspace, overwrite: bool = False) ->
     for name in server_mission_folders(ws):
         src = ws.server_root / MISSIONS_DIR / name
         dst = ws.missions_dir / name
+        if is_link(src):
+            continue
         if dst.exists():
             if not overwrite:
                 report.kept.append(name)
@@ -1571,38 +1596,62 @@ def copy_server_missions_to_workspace(ws: Workspace, overwrite: bool = False) ->
     return report
 
 
-def mount_internal_missions(ws: Workspace) -> ApplyReport:
-    """internal 模式下：把工作区里的任务文件夹以链接挂进服务器 mpmissions。
+def prepare_internal_missions(ws: Workspace) -> ApplyReport:
+    """独立模式启动前准备地图任务：只做【复制】，绝不建链接 / junction。
 
-    ★ 先确保工作区里有任务（空则自动从服务器复制一份），再把工作区任务
-      以 junction 挂回服务器，让服务器 -config 的 template 能找到它。
+    用户定案的独立模式规则：
+    * 工作区 DAYZ_start\\mpmissions 为空 → 把服务器 mpmissions 的地图任务复制进来；
+    * 当前 CFG template 指向的地图：工作区没有、服务器有 → 单独复制这一张；
+    * 工作区和服务器都没有这张地图的任务 → report.missing 记下地图名，
+      由界面弹窗提醒并取消启动（不再偷偷建 junction 顶替）。
+
+    独立模式启动时 build_server_cmd 用 `-mission=<工作区地图目录>` 让服务端
+    直接读工作区这份副本，存档也写在工作区。
     """
     report = ApplyReport()
     if ws.mode != MODE_INTERNAL:
         return report
-    # 工作区没有任务 → 先从服务器复制过来
+    ws.missions_dir.mkdir(parents=True, exist_ok=True)
+    tpl = map_template(ws)
+
+    # 工作区一个任务都没有 → 先把服务器的地图任务整体复制过来
     if not list_mission_folders(ws, "internal"):
         copied = copy_server_missions_to_workspace(ws)
         report.created += [f"复制任务:{n}" for n in copied.created]
         report.errors += copied.errors
-    server_missions = ws.server_root / MISSIONS_DIR
-    server_missions.mkdir(parents=True, exist_ok=True)
-    for name in list_mission_folders(ws, "internal"):
-        link = server_missions / name
-        src = ws.missions_dir / name
-        if is_link(link):
-            if link_target_real(link) and _same_dir(link_target_real(link), src):
-                report.kept.append(name)
-                continue
-            remove_link(link)
-        elif link.exists():
-            # 服务器已有同名的真实任务（刚复制的源就是它）：暂不覆盖，
-            # 但因为内容与工作区一致，视为可用，不报错。
-            report.kept.append(name)
-            continue
-        ok, msg = make_link(link, src)
-        (report.created if ok else report.errors).append(name if ok else f"{name}：{msg}")
+
+    # 当前 CFG 生效的地图必须有任务副本（工作区缺则从服务器复制，两边都没有则记缺失）
+    if tpl:
+        dst = ws.missions_dir / tpl
+        if not dst.is_dir():
+            src = ws.server_root / MISSIONS_DIR / tpl
+            if src.is_dir() and not is_link(src) and (src / "db").is_dir():
+                try:
+                    shutil.copytree(src, dst, ignore=_mission_copy_ignore)
+                    report.created.append(f"复制任务:{tpl}")
+                    report.changes.append(f"地图任务：工作区缺少 {tpl}，已从服务器复制 → {dst}")
+                except OSError as exc:
+                    report.errors.append(f"{tpl}：复制失败 {exc}")
+            else:
+                report.missing.append(tpl)
+                report.changes.append(
+                    f"地图任务缺失：「{tpl}」在工作区（{ws.missions_dir}）和服务器（{ws.server_root / MISSIONS_DIR}）里都找不到"
+                )
+    else:
+        report.changes.append("CFG 未读到 template，无法确定当前地图任务")
     return report
+
+
+def missing_mission_message(ws: Workspace, tpl: str) -> str:
+    """缺少地图任务时给弹窗用的完整说明。"""
+    return (
+        f"地图「{tpl}」没有地图任务文件，无法以独立模式启动服务器。\n\n"
+        f"已查找的位置：\n"
+        f"  工作区：{ws.missions_dir / tpl}\n"
+        f"  服务器：{ws.server_root / MISSIONS_DIR / tpl}\n\n"
+        f"请把该地图的任务文件夹放进服务器的 mpmissions 目录，"
+        f"或在「更换地图」里换一张已有任务文件的地图后再启动。"
+    )
 
 
 # ---------------------------------------------------------------- 首次部署

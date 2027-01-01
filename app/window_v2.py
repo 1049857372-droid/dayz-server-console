@@ -3011,6 +3011,10 @@ class MapsPage(QWidget):
             server_extras=self.win._manual_server_mods(),
         )
         self._last_map = name
+        miss_maps = [m.split(":", 1)[1] for m in report.missing if m.startswith("地图任务:")]
+        if miss_maps:
+            self.win.log(f"地图任务缺失：{miss_maps[0]}（工作区和服务器 mpmissions 都没有）", "warn")
+            QMessageBox.warning(self, "缺少地图任务", core.missing_mission_message(self.win.ws, miss_maps[0]))
         self.win._refresh()
         self.refresh_list(keep=name)
         # 进入新地图：还原新地图的当前档（没有当前档就还原初始档）
@@ -5583,10 +5587,19 @@ class MainWindow(QMainWindow):
         else:
             where = "服务器根目录" if self.ws.shared_mods_dir else "A_Mods"
             self.log(f"未选预设：使用 {where} 中现有链接", "warn")
-        # 2) 任务准备（独立模式：工作区为空则复制服务器任务，再挂回服务器）
+        # 2) 任务准备（独立模式：只把服务器地图任务复制到工作区，不建链接；缺任务弹窗提醒并取消启动）
         if self.ws.mode == core.MODE_INTERNAL:
-            r = core.mount_internal_missions(self.ws)
+            r = core.prepare_internal_missions(self.ws)
             self.log("任务准备：" + r.summary(), "dim")
+            for line in r.changes:
+                self.log("  " + line, "dim")
+            for line in r.errors:
+                self.log("  " + line, "error")
+            if r.missing:
+                tpl = core.map_template(self.ws) or r.missing[0]
+                QMessageBox.warning(self, "缺少地图任务", core.missing_mission_message(self.ws, tpl))
+                self.log(f"启动已取消：缺少地图任务「{tpl}」", "error")
+                return
         cmd = core.build_server_cmd(self.ws, port=str(self.settings.get("port", "2302")))
         try:
             pid = core.start_server(self.ws, cmd)

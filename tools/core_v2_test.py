@@ -4,6 +4,7 @@
 运行：python tools/core_v2_test.py
 """
 import json
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -20,7 +21,7 @@ def make_env(tmp: Path):
     srv = tmp / "DayZServer"
     srv.mkdir()
     (srv / core.SERVER_EXE_NAME).write_text("exe")
-    (srv / "serverDZ.cfg").write_text('hostname="test";\n')
+    (srv / "serverDZ.cfg").write_text('hostname="test";\ntemplate="dayzOffline.chernarusplus";\n')
     ms = srv / "mpmissions" / "dayzOffline.chernarusplus"
     (ms / "db").mkdir(parents=True)
     (ms / "db" / "types.xml").write_text("<types/>")
@@ -60,7 +61,7 @@ def test_internal_mode():
         assert set(core.list_server_links(ws)) == {"@ServerOnly"}, ra.summary()
         assert not ra.errors, ra.errors
 
-        # 启动参数铁律（此时两个目录都有链接）
+        # 启动参数：独立模式未准备任务前不应有 -mission
         cmd = core.build_server_cmd(ws, "2302")
         assert not any("-mission" in x.lower() for x in cmd), cmd
         assert any(x.startswith("-mod=") for x in cmd)
@@ -88,14 +89,65 @@ def test_internal_mode():
         (src_ms / "expansion").mkdir()
         (src_ms / "expansion" / "settings.json").write_text("{}", encoding="utf-8")
         assert not core.list_mission_folders(ws, "internal")
-        r3 = core.mount_internal_missions(ws)
+        r3 = core.prepare_internal_missions(ws)
         dst_ms = ws.missions_dir / "dayzOffline.chernarusplus"
         assert (dst_ms / "db" / "types.xml").is_file()
         assert not (dst_ms / "备份").exists(), "复制任务不能带走 备份/（否则新工作区冒出旧预设）"
         assert not (dst_ms / "_ce_backups").exists(), "复制任务不能带走 _ce_backups"
         assert (dst_ms / "expansion" / "settings.json").is_file(), "任务里的其它文件应照常复制"
         assert any("复制任务" in x for x in r3.created), r3.summary()
-    print("[PASS] internal mode: dirs / repo / preset mount / switch / mission copy / cmd")
+        assert not core.is_link(dst_ms), "工作区地图应是复制出来的真实目录"
+        assert not core.is_link(src_ms), "不能改动服务器 mpmissions（不建 junction）"
+        assert (src_ms / "db" / "types.xml").is_file(), "服务器原任务目录应保持原样"
+        # ★ 独立模式：-mission 指向工作区副本，存档就写在工作区 mpmissions 里
+        cmd2 = core.build_server_cmd(ws, "2302")
+        assert f"-mission={dst_ms}" in cmd2, cmd2
+    print("[PASS] internal mode: dirs / repo / preset mount / switch / copy missions / -mission workspace")
+
+
+def test_internal_missing_mission_task():
+    """独立模式：地图在服务器和工作区都没有任务文件 → report.missing（界面弹窗提醒），不建链接。"""
+    with tempfile.TemporaryDirectory(prefix="dzc_miss_") as t:
+        s, data, srv, repo = make_env(Path(t))
+        s.set("workspace_mode", core.MODE_INTERNAL)
+        ws = core.build_workspace(s)
+        ws.ensure_dirs()
+        # CFG template 换成一张两边都没有的地图
+        ws.cfg_path.write_text('hostname="test";\ntemplate="dayzOffline.custom";\n', encoding="utf-8")
+        r = core.prepare_internal_missions(ws)
+        assert r.missing == ["dayzOffline.custom"], r.missing
+        assert any("地图任务缺失" in c for c in r.changes), r.changes
+        assert "dayzOffline.custom" in core.missing_mission_message(ws, "dayzOffline.custom")
+        cmd = core.build_server_cmd(ws, "2302")
+        assert not any(x.startswith("-mission=") for x in cmd), "缺任务时不能传 -mission 指向不存在的目录"
+        assert not any(core.is_link(p) for p in (srv / "mpmissions").iterdir()), "不得建 junction"
+    print("[PASS] internal missing mission: report.missing + message, no link, no -mission")
+
+
+def test_internal_missions_no_link_keep_storage():
+    """独立模式：服务器已有同名实体地图目录时保持原样，不备份/不链接；工作区副本单独存在。"""
+    with tempfile.TemporaryDirectory(prefix="dzc_msn_") as t:
+        s, data, srv, repo = make_env(Path(t))
+        s.set("workspace_mode", core.MODE_INTERNAL)
+        ws = core.build_workspace(s)
+        ws.ensure_dirs()
+        src_ms = srv / "mpmissions" / "dayzOffline.chernarusplus"
+        dst_ms = ws.missions_dir / "dayzOffline.chernarusplus"
+        # 工作区任务副本
+        shutil.copytree(src_ms, dst_ms)
+        # 服务器地图目录里有一份旧存档（不应被搬走或删除）
+        (src_ms / "storage_3" / "data").mkdir(parents=True)
+        (src_ms / "storage_3" / "data" / "types.bin").write_text("server-save")
+        r = core.prepare_internal_missions(ws)
+        assert not r.errors, r.summary()
+        assert not r.missing
+        assert not core.is_link(src_ms), "服务器地图目录不能被改成 junction"
+        assert (src_ms / "storage_3" / "data" / "types.bin").read_text() == "server-save"
+        assert not (dst_ms / "storage_3").exists(), "工作区存档必须由工作区地图自己生成"
+        assert not (srv / "_mpmissions_server_backup").exists(), "不再改名备份服务器地图目录"
+        cmd = core.build_server_cmd(ws, "2302")
+        assert f"-mission={dst_ms}" in cmd, cmd
+    print("[PASS] internal missions: no junction / server dir untouched / -mission workspace")
 
 
 def test_server_mode():
@@ -258,6 +310,8 @@ def test_server_links_direct_paths():
 
 if __name__ == "__main__":
     test_internal_mode()
+    test_internal_missing_mission_task()
+    test_internal_missions_no_link_keep_storage()
     test_server_mode()
     test_deploy_workspace()
     test_overrides()
