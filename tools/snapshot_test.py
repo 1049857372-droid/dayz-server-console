@@ -525,8 +525,14 @@ def test_ui():
         pm = win.page_map
         check(not hasattr(pm, "tbl_links") and not hasattr(pm, "cb_preset"),
               "更换地图页已删除「链接」面板控件，模组预设改为表格（无下拉）")
-        check(hasattr(pm, "list_bound") and hasattr(pm, "btn_bind_preset") and hasattr(pm, "btn_unbind_preset"),
-              "绑定信息里有模组预设表 + 绑定/删除按钮")
+        check(hasattr(pm, "list_bound") and not hasattr(pm, "btn_bind_preset")
+              and not hasattr(pm, "btn_unbind_preset"),
+              "绑定信息里有模组预设表；绑定/删除按钮已移除（改右键菜单 + Delete）")
+        from PySide6.QtWidgets import QAbstractItemView
+        check(pm.list_bound.selectionMode() == QAbstractItemView.SelectionMode.ExtendedSelection
+              and pm.list_bound.contextMenuPolicy() == Qt.ContextMenuPolicy.CustomContextMenu
+              and hasattr(pm, "_on_bound_context_menu"),
+              "模组预设表支持 Shift/Ctrl 多选 + 右键菜单")
 
         def _select_preset(pm, name):
             for i in range(pm.list_bound.count()):
@@ -575,7 +581,7 @@ def test_ui():
         check("未绑定" in _row_text(pm, "预设甲") and "未绑定" in _row_text(pm, "预设乙"),
               f"未绑定预设显示「未绑定」({_row_text(pm, '预设甲')})")
         check(_select_preset(pm, "预设甲"), "模组预设表含 预设甲")
-        check(pm.btn_bind_preset.isEnabled(), "选好预设后「绑定所选预设」可用")
+        check(bool(pm._bound_state.get("can_bind")), "选好预设后可绑定（右键菜单可用状态）")
         orig_q = window_v2.QMessageBox.question
         window_v2.QMessageBox.question = staticmethod(
             lambda *a, **k: QMessageBox.StandardButton.Yes)
@@ -592,8 +598,8 @@ def test_ui():
                   "绑定不自动替换磁盘（applied 为空）；模组配置也建 备份/")
             check("●" in _row_text(pm, "预设甲") and "当前档" in _row_text(pm, "预设甲"),
                   f"预设表显示 ● 预设甲（当前档）({_row_text(pm, '预设甲')})")
-            check("未绑定" in _row_text(pm, "预设乙") and not pm.btn_bind_preset.isEnabled(),
-                  f"已是当前档时「绑定所选预设」置灰 ({_row_text(pm, '预设乙')})")
+            check("未绑定" in _row_text(pm, "预设乙") and not pm._bound_state.get("can_bind"),
+                  f"已是当前档时不能再绑定（右键无绑定项）({_row_text(pm, '预设乙')})")
 
             # 绑定后：两个页面的「切换至当前预设」变可用
             win.page_mapcfg.bind(win.ws)
@@ -630,13 +636,44 @@ def test_ui():
             # 切换按钮在磁盘对应预设被清空（解绑当前）后置灰
             window_v2.QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes)
             _select_preset(pm, "预设甲")
-            check(pm.btn_unbind_preset.isEnabled(), "选中已绑定预设后「删除选中档位」可用")
+            check(bool(pm._bound_state.get("can_unbind")), "选中已绑定预设后可删除档位（右键菜单可用状态）")
             pm._unbind_selected_preset()
             check(ss.active_preset(mname) == "" and not ss.has_preset(mname, "预设甲")
                   and not (bdir / "预设甲").exists(),
                   "界面删除选中档位 → 解绑并删除 备份/预设甲/")
             check(read(mission, "cfggameplay.json") == '{"v":1}',
                   "删除当前磁盘对应的预设备份 → 地图配置复原原版")
+
+            # 批量：Shift/Ctrl 多选 → 批量绑定（最后一个成为当前档）→ 批量删除 → Delete 键删除
+            pm.refresh_list(keep=mname)
+            pm._bind_presets_to_map(["预设甲", "预设乙"], confirm=True)
+            check(ss.has_preset(mname, "预设甲") and ss.has_preset(mname, "预设乙"),
+                  "批量绑定两个预设成功")
+            check(ss.active_preset(mname) == "预设乙", "批量绑定最后一个预设成为当前档")
+            pm.refresh_list(keep=mname)
+            pm.list_bound.clearSelection()
+            picked = []
+            for i in range(pm.list_bound.count()):
+                it = pm.list_bound.item(i)
+                if it.data(Qt.ItemDataRole.UserRole) in ("预设甲", "预设乙"):
+                    it.setSelected(True)
+                    picked.append(str(it.data(Qt.ItemDataRole.UserRole)))
+            check(set(picked) == {"预设甲", "预设乙"}
+                  and set(pm._selected_bound_presets()) == {"预设甲", "预设乙"},
+                  f"多选可取到所选预设 ({pm._selected_bound_presets()})")
+            pm._unbind_presets(pm._selected_bound_presets(), confirm=True)
+            check(not ss.has_preset(mname, "预设甲") and not ss.has_preset(mname, "预设乙")
+                  and ss.active_preset(mname) == "",
+                  "批量删除档位 → 两预设都解绑且无当前档")
+            # Delete 键删除已绑定档位
+            pm._bind_presets_to_map(["预设甲"], confirm=False)
+            pm.refresh_list(keep=mname)
+            _select_preset(pm, "预设甲")
+            check(bool(pm._bound_state.get("can_unbind")), "预设甲重新绑定后可删")
+            from PySide6.QtTest import QTest
+            QTest.keyClick(pm.list_bound, Qt.Key.Key_Delete)
+            check(not ss.has_preset(mname, "预设甲"),
+                  "模组预设表选中已绑定档位后按 Delete 键删除")
             win._refresh_snapshot_labels()
             win.page_mapcfg.bind(win.ws)
             check(not win.page_mapcfg.btn_switch.isEnabled(),

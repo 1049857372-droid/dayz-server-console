@@ -249,6 +249,122 @@ check("预设乙" not in left and "预设丙" not in left and "预设甲" in lef
 check(win._selected_preset_name() == "预设甲",
       f"删除激活预设后自动切到剩余第一个 ({win._selected_preset_name()})")
 
+# 10) 模组表：Shift/Ctrl 多选 + 批量编辑/删除 + Delete 快捷键 + 「添加模组」按钮在「创建链接」前
+win.show()
+win._select_func("mods")
+for _ in range(10):
+    app.processEvents()
+check(win.list_preset.selectionMode() == QAbstractItemView.SelectionMode.ExtendedSelection,
+      "模组表支持 Shift 连选 / Ctrl 多选")
+check(hasattr(win, "btn_add_mod") and win.btn_add_mod.text() == "添加模组",
+      "底部按钮栏新增「添加模组」")
+_p_add = win.btn_add_mod.mapTo(win, QPoint(0, 0))
+_p_link = win.btn_link.mapTo(win, QPoint(0, 0))
+check(_p_add.x() < _p_link.x(), f"「添加模组」位于「创建链接」左侧 ({_p_add.x()} < {_p_link.x()})")
+_clicked = []
+_orig_dlg = win._add_mods_dialog
+win._add_mods_dialog = lambda: _clicked.append("add")
+try:
+    win.btn_add_mod.click()
+finally:
+    win._add_mods_dialog = _orig_dlg
+check(_clicked == ["add"], "点「添加模组」打开新增模组对话框")
+
+# 当前激活预设甲（@A、@B）
+win._refresh_preset()
+check([win.list_preset.item(i).text() for i in range(win.list_preset.count())] == ["@A", "@B"],
+      "预设甲含 @A / @B 两行")
+
+# 真实鼠标点击（发到模组表 viewport，与鼠标实际落点一致）：
+# 点模组名选区选中；点只读备注框区域也选中（备注框与名称标签鼠标穿透）；Shift 点击连选
+vp_mod = win.list_preset.viewport()
+win.list_preset.clearSelection()
+row0 = win.list_preset.itemWidget(win.list_preset.item(0))
+lbl0 = row0.name_label
+_p_lbl0 = lbl0.mapTo(vp_mod, QPoint(lbl0.width() // 2, lbl0.height() // 2))
+QTest.mouseClick(vp_mod, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, _p_lbl0)
+for _ in range(5):
+    app.processEvents()
+check(win.list_preset.item(0).isSelected(), "点击模组名区域可选中该行")
+row1 = win.list_preset.itemWidget(win.list_preset.item(1))
+ed1 = row1.note_edit
+_p_ed1 = ed1.mapTo(vp_mod, QPoint(ed1.width() // 2, ed1.height() // 2))
+QTest.mouseClick(vp_mod, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, _p_ed1)
+for _ in range(5):
+    app.processEvents()
+check(win.list_preset.item(1).isSelected() and not win.list_preset.item(0).isSelected(),
+      "点击只读备注框区域也能选中该行（鼠标事件穿透到列表）")
+check(lbl0.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+      and ed1.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents),
+      "只读备注框与模组名标签鼠标穿透")
+QTest.mouseClick(vp_mod, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier, _p_lbl0)
+for _ in range(5):
+    app.processEvents()
+check([m for m, _ in win._selected_mod_items()] == ["@A", "@B"],
+      f"Shift 点击连选两行 ({win._selected_mod_items()})")
+# 双击备注框区域 → 进入编辑；Esc 退出后恢复穿透
+QTest.mouseDClick(vp_mod, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, _p_ed1)
+for _ in range(5):
+    app.processEvents()
+check(ed1.is_editing() and not ed1.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents),
+      "双击备注框区域进入编辑状态")
+ed1.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier))
+check((not ed1.is_editing()) and ed1.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents),
+      "Esc 退出编辑后恢复只读并鼠标穿透")
+
+# 批量设为仅服务端 → 一次写回预设，刷新后保持多选
+win._set_mods_server_only(["@A", "@B"], True)
+p_a = win.store.get("预设甲")
+check(set(p_a.normalized_server_mods()) == {"@A", "@B"} and p_a.normalized_mods() == [],
+      f"批量设为仅服务端同步预设 ({p_a.normalized_mods()} / {p_a.normalized_server_mods()})")
+check(win._selected_mod_items() == [("@A", True), ("@B", True)],
+      f"批量操作后仍保持多选 ({win._selected_mod_items()})")
+# 批量取消仅服务端
+win._set_mods_server_only(["@A", "@B"], False)
+p_a = win.store.get("预设甲")
+check(set(p_a.normalized_mods()) == {"@A", "@B"} and p_a.normalized_server_mods() == [],
+      f"批量取消仅服务端同步预设 ({p_a.normalized_mods()} / {p_a.normalized_server_mods()})")
+
+# 批量编辑备注（统一写入同一条）
+_orig_get = window_v2.QInputDialog.getText
+window_v2.QInputDialog.getText = staticmethod(lambda *a, **k: ("批量备注内容", True))
+try:
+    win._edit_mods_note(["@A", "@B"])
+finally:
+    window_v2.QInputDialog.getText = _orig_get
+check(win.mod_notes.get("@A") == "批量备注内容" and win.mod_notes.get("@B") == "批量备注内容",
+      "批量编辑备注写入所选模组")
+check([win.list_preset.itemWidget(win.list_preset.item(i)).note_edit.text() for i in range(2)]
+      == ["批量备注内容", "批量备注内容"], "批量编辑后备注框同步显示")
+check([m for m, _ in win._selected_mod_items()] == ["@A", "@B"], "批量编辑后备注多选保持")
+
+# 批量删除（确认后一次删除全部所选）
+_orig_q2 = window_v2.QMessageBox.question
+window_v2.QMessageBox.question = staticmethod(lambda *a, **k: window_v2.QMessageBox.StandardButton.Yes)
+try:
+    win._remove_mods_from_preset(["@A", "@B"])
+finally:
+    window_v2.QMessageBox.question = _orig_q2
+p_a = win.store.get("预设甲")
+check(p_a.normalized_mods() == [] and p_a.normalized_server_mods() == [],
+      "批量删除模组同步预设")
+check(win.list_preset.item(0).data(Qt.ItemDataRole.UserRole) is None, "删空后显示占位行")
+
+# Delete 键删除所选（键盘批量删除）
+win._add_mods_to_current(["@A", "@B"])
+win._refresh_preset()
+win.list_preset.clearSelection()
+win.list_preset.item(0).setSelected(True)
+win.list_preset.item(1).setSelected(True)
+window_v2.QMessageBox.question = staticmethod(lambda *a, **k: window_v2.QMessageBox.StandardButton.Yes)
+try:
+    QTest.keyClick(win.list_preset, Qt.Key.Key_Delete)
+finally:
+    window_v2.QMessageBox.question = _orig_q2
+p_a = win.store.get("预设甲")
+check(p_a.normalized_mods() == [] and p_a.normalized_server_mods() == [],
+      f"选中后按 Delete 键批量删除模组 ({p_a.normalized_mods()} / {p_a.normalized_server_mods()})")
+
 if failures:
     print("MODS UI TEST FAILED:")
     for f in failures:

@@ -13,7 +13,7 @@ import webbrowser
 from ctypes import wintypes
 from pathlib import Path
 
-from PySide6.QtCore import QItemSelectionModel, QPoint, QSize, Qt, QTimer
+from PySide6.QtCore import QItemSelectionModel, QPoint, QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -158,6 +158,8 @@ class ModNoteEdit(QLineEdit):
     def _lock_readonly(self) -> None:
         self.setReadOnly(True)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        # 只读时鼠标完全穿透：单击/双击直接落到列表 viewport（选中行、Shift/Ctrl 多选）
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
     def begin_edit(self) -> None:
         if self._editing:
@@ -166,6 +168,7 @@ class ModNoteEdit(QLineEdit):
         self._before = self.text()
         self.setReadOnly(False)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
         self.setFocus(Qt.FocusReason.MouseFocusReason)
         self.deselect()
         self.end(False)
@@ -180,6 +183,13 @@ class ModNoteEdit(QLineEdit):
             self.clearFocus()
 
     # -- 事件 --
+    def mousePressEvent(self, e) -> None:  # noqa: N802
+        # 只读（未双击进入编辑）时，单击事件忽略 → 向上传播给模组列表做选中 / Shift·Ctrl 多选
+        if not self._editing:
+            e.ignore()
+            return
+        super().mousePressEvent(e)
+
     def mouseDoubleClickEvent(self, e) -> None:  # noqa: N802
         try:
             if e.button() == Qt.MouseButton.LeftButton:
@@ -2644,29 +2654,20 @@ class MapsPage(QWidget):
         self.list_bound = QListWidget()
         self.list_bound.setObjectName("presetList")
         self.list_bound.setMinimumHeight(150)
+        self.list_bound.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.list_bound.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.list_bound.setToolTip(
             "这张地图可用的模组预设：\n"
             "● 当前档：这张地图当前正在用的预设档位\n"
             "○ 已绑定：已在这张地图上建有存档点的预设（双击切换为当前档）\n"
-            "○ 未绑定：还没绑定到这张地图的预设（点「绑定所选预设」建档）")
+            "○ 未绑定：还没绑定到这张地图的预设（右键 → 绑定到该地图）\n"
+            "Shift 连选 / Ctrl 多选后右键 = 批量绑定 / 批量删除档位；选中后按 Delete = 删除已绑定档位")
         self.list_bound.itemSelectionChanged.connect(self._on_preset_row_selected)
         self.list_bound.itemDoubleClicked.connect(self._on_bound_dblclicked)
+        self.list_bound.customContextMenuRequested.connect(self._on_bound_context_menu)
+        # Delete 键批量删除已绑定档位
+        self.list_bound.installEventFilter(self)
         p_bind.body.addWidget(self.list_bound, 1)
-        brow = QHBoxLayout(); brow.setSpacing(8)
-        self.btn_bind_preset = _btn("绑定所选预设", "primary")
-        self.btn_bind_preset.setFixedHeight(30)
-        self.btn_bind_preset.setToolTip("把「模组预设」表里选中的预设绑定到这张地图")
-        self.btn_bind_preset.clicked.connect(self._bind_selected_preset)
-        self.btn_unbind_preset = _btn("删除选中档位")
-        self.btn_unbind_preset.setFixedHeight(30)
-        self.btn_unbind_preset.setToolTip(
-            "删除选中的预设档位（解除绑定并删除它的存档点；若是当前档会先还原初始档）。\n"
-            "不会删除预设本身，也不会动模组文件")
-        self.btn_unbind_preset.clicked.connect(self._unbind_selected_preset)
-        brow.addWidget(self.btn_bind_preset)
-        brow.addWidget(self.btn_unbind_preset)
-        brow.addStretch(1)
-        p_bind.body.addLayout(brow)
 
         # ---- 存档点 / 绑定预设概况 ----
         self.lbl_bound = QLabel("绑定预设：—")
@@ -2918,7 +2919,7 @@ class MapsPage(QWidget):
                     else:
                         text = f"○ {p} · 未绑定"
                         tip = (f"预设「{p}」尚未绑定到地图「{map_name}」\n"
-                               "选中后点「绑定所选预设」：从初始档开始建档并切为当前档")
+                               "右键 → 绑定到该地图：从初始档开始建档并切为当前档")
                         color = T.MUTED
                     it = QListWidgetItem(text)
                     it.setData(Qt.ItemDataRole.UserRole, p)
@@ -2945,8 +2946,22 @@ class MapsPage(QWidget):
             return
         self._on_binding_edited()
 
+    def _selected_bound_presets(self) -> list[str]:
+        """「模组预设」表当前选中的所有预设名（按列表顺序；占位行忽略）。"""
+        picked = set()
+        for it in self.list_bound.selectedItems():
+            nm = it.data(Qt.ItemDataRole.UserRole)
+            if nm:
+                picked.add(str(nm))
+        order: list[str] = []
+        for i in range(self.list_bound.count()):
+            nm = self.list_bound.item(i).data(Qt.ItemDataRole.UserRole)
+            if nm and str(nm) in picked and str(nm) not in order:
+                order.append(str(nm))
+        return order
+
     def _sync_bound_actions(self) -> None:
-        """按「模组预设」表的选中行启用/禁用「绑定所选预设」「删除选中档位」。"""
+        """刷新「模组预设」表当前可执行动作的状态（按钮已移除：操作走右键菜单 / 双击 / Delete）。"""
         if self._filling_bound:
             return
         try:
@@ -2956,33 +2971,101 @@ class MapsPage(QWidget):
             bound = store.bound_presets(map_name) if (store is not None and map_name) else []
             active = store.active_preset(map_name) if (store is not None and map_name) else ""
             is_bound = sel in bound
-            self.btn_bind_preset.setEnabled(bool(map_name and sel and sel != active))
-            self.btn_unbind_preset.setEnabled(bool(map_name and sel and is_bound))
-            if not sel:
-                self.btn_bind_preset.setText("绑定所选预设")
-                self.btn_bind_preset.setToolTip("先在上面的「模组预设」表里点选一个预设")
-            elif sel == active:
-                self.btn_bind_preset.setText("已是当前档")
-                self.btn_bind_preset.setToolTip(f"预设「{sel}」已经是这张地图的当前档")
-            elif is_bound:
-                self.btn_bind_preset.setText("设为当前档")
-                self.btn_bind_preset.setToolTip(
-                    f"把预设「{sel}」设为这张地图的当前绑定预设：\n"
-                    "只登记绑定，不自动替换磁盘配置；要切换配置请点配置页「切换至当前预设」")
-            else:
-                self.btn_bind_preset.setText("绑定所选预设")
-                self.btn_bind_preset.setToolTip(
-                    f"把预设「{sel}」绑定到当前地图：\n"
-                    "记录原版备份（备份/原版/）并建立该预设备份（备份/<预设>/）；\n"
-                    "不自动替换磁盘配置，需要时点配置页「切换至当前预设」")
-            if is_bound:
-                self.btn_unbind_preset.setToolTip(
-                    f"删除预设「{sel}」在这张地图上的备份（解除绑定；若是磁盘当前对应的预设会先复原原版）。\n"
-                    "不会删除预设本身，也不会动模组文件")
-            else:
-                self.btn_unbind_preset.setToolTip("先在「模组预设」表里选中一个已绑定的预设")
+            self._bound_state = {
+                "map": map_name, "preset": sel, "bound": is_bound, "active": active,
+                "can_bind": bool(map_name and sel and sel != active),
+                "can_unbind": bool(map_name and sel and is_bound),
+            }
         except Exception:  # noqa: BLE001
             pass
+
+    def _on_bound_context_menu(self, pos) -> None:
+        """「模组预设」表右键：点上 = 绑定 / 设为当前档 / 删除档位（多选可批量）；空白处无操作。"""
+        from PySide6.QtWidgets import QMenu
+        item = self.list_bound.itemAt(pos)
+        if item is None or not item.data(Qt.ItemDataRole.UserRole):
+            return
+        # 右键点在未选中的行上：只选中这一行；点在已选区域内保留 Shift/Ctrl 多选
+        if not item.isSelected():
+            self.list_bound.clearSelection()
+            item.setSelected(True)
+            self.list_bound.setCurrentItem(item, QItemSelectionModel.SelectionFlag.NoUpdate)
+        presets = self._selected_bound_presets()
+        if not presets:
+            return
+        win = self.win
+        map_name = self._selected_map()
+        store = getattr(win, "snap_store", None)
+        bound = store.bound_presets(map_name) if (store is not None and map_name) else []
+        active = store.active_preset(map_name) if (store is not None and map_name) else ""
+        n = len(presets)
+        menu = QMenu(self)
+        acts: dict = {}
+
+        def add(key: str, text: str, tip: str = "", enabled: bool = True):
+            a = menu.addAction(text)
+            a.setEnabled(enabled)
+            if tip:
+                a.setToolTip(tip)
+            acts[a] = key
+            return a
+
+        if not map_name:
+            add("none", "请先在左侧「地图」列表选一张地图", enabled=False)
+        elif n == 1:
+            p = presets[0]
+            if p == active:
+                add("cur", f"「{p}」已是当前档", enabled=False)
+            elif p in bound:
+                add("setcur", f"设为当前档（{p}）",
+                    "只登记当前绑定预设，不自动替换磁盘配置；切换配置请点配置页「切换至当前预设」")
+            else:
+                add("bind", f"绑定预设「{p}」到该地图…",
+                    "记录原版备份并建立该预设的存档点，绑为当前档；不自动替换磁盘配置")
+            if p in bound:
+                add("unbind", f"删除档位「{p}」（解除绑定并删存档点）…",
+                    "若是当前档会先还原初始档；不会删除预设本身，也不会动模组文件")
+            menu.addSeparator()
+            add("detail", "查看改动的文件（详细信息）…")
+        else:
+            unbound = [p for p in presets if p not in bound]
+            bound_sel = [p for p in presets if p in bound]
+            if unbound:
+                add("bind_many", f"绑定所选 {len(unbound)} 个预设到该地图…",
+                    "逐个建立存档点；最后一个成为当前档")
+            if bound_sel:
+                tip = "逐个解除绑定并删除对应存档点（含当前档时先还原初始档）；不动预设与模组文件"
+                add("unbind_many", f"删除所选 {len(bound_sel)} 个已绑定档位…", tip)
+            menu.addSeparator()
+            add("detail", "查看当前预设改动的文件（详细信息）…")
+        chosen = menu.exec(self.list_bound.viewport().mapToGlobal(pos))
+        key = acts.get(chosen)
+        if key in ("bind", "setcur", "bind_many"):
+            if key == "bind_many":
+                self._bind_presets_to_map(presets, confirm=True)
+            else:
+                self._bind_selected_preset()
+        elif key in ("unbind", "unbind_many"):
+            if key == "unbind_many":
+                self._unbind_presets(presets, confirm=True)
+            else:
+                self._unbind_selected_preset()
+        elif key == "detail":
+            self._show_bind_detail()
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        """「模组预设」表：Delete 键 = 删除所选已绑定档位（带确认）。"""
+        from PySide6.QtCore import QEvent
+        if obj is getattr(self, "list_bound", None) and event.type() == QEvent.Type.KeyPress:
+            try:
+                if event.key() == Qt.Key.Key_Delete:
+                    picked = self._selected_bound_presets()
+                    if picked:
+                        self._unbind_presets(picked, confirm=True)
+                        return True
+            except Exception:  # noqa: BLE001
+                pass
+        return super().eventFilter(obj, event)
 
     def _on_bound_dblclicked(self, item) -> None:
         if item is None:
@@ -2999,7 +3082,7 @@ class MapsPage(QWidget):
                 self.win.log(f"预设「{preset}」已经是地图「{map_name}」的当前档", "dim")
                 return
             if not store.has_preset(map_name, preset):
-                self.win.log(f"预设「{preset}」还没绑定到地图「{map_name}」：先选中它再点「绑定所选预设」", "warn")
+                self.win.log(f"预设「{preset}」还没绑定到地图「{map_name}」：先右键该预设 → 「绑定到该地图」", "warn")
                 return
         self._apply_preset_binding(map_name, preset, confirm=False)
 
@@ -3023,6 +3106,7 @@ class MapsPage(QWidget):
         self.win._select_func("dirs")
 
     def _bind_selected_preset(self) -> None:
+        """绑定当前选中（第一项）的预设到该地图（右键「绑定预设」/ 双击未绑定时不直接走这里）。"""
         map_name = self._selected_map()
         if not map_name:
             self.win.log("请先在左侧「地图」列表选择一张地图", "warn")
@@ -3031,7 +3115,38 @@ class MapsPage(QWidget):
         if not preset:
             self.win.log("请先在上面的「模组预设」表里点选要绑定的预设", "warn")
             return
-        self._apply_preset_binding(map_name, preset, confirm=True)
+        self._bind_presets_to_map([preset], confirm=True)
+
+    def _bind_presets_to_map(self, presets: list[str], confirm: bool = True) -> None:
+        """把一个或多个预设绑定到当前地图（多个时一次确认，逐个建档；最后一个成为当前档）。"""
+        map_name = self._selected_map()
+        if not map_name:
+            self.win.log("请先在左侧「地图」列表选择一张地图", "warn")
+            return
+        want = [p for p in dict.fromkeys(str(x) for x in presets if x)]
+        if not want:
+            return
+        if len(want) == 1:
+            self._apply_preset_binding(map_name, want[0], confirm=confirm)
+            return
+        store = getattr(self.win, "snap_store", None)
+        if store is None:
+            return
+        if confirm:
+            already = [p for p in want if store.has_preset(map_name, p)]
+            fresh = [p for p in want if p not in already]
+            lines = "、".join(f"「{p}」" for p in want[:6]) + ("…" if len(want) > 6 else "")
+            body = (f"把所选 {len(want)} 个预设绑定到地图「{map_name}」？\n\n{lines}\n\n"
+                    f"· 未绑定 {len(fresh)} 个：记录原版备份并逐个建立存档点；\n"
+                    f"· 已绑定 {len(already)} 个：保持绑定并依次设为当前档；\n"
+                    f"· 最后一个预设会成为这张地图的当前档；不会自动替换磁盘配置。")
+            if QMessageBox.question(
+                    self, "批量绑定预设", body,
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+                return
+        for p in want:
+            self._apply_preset_binding(map_name, p, confirm=False)
 
     def _bound_exp_dir(self):
         """当前绑定信息对应的模组配置目录（ExpansionMod）。"""
@@ -3121,57 +3236,78 @@ class MapsPage(QWidget):
         return True
 
     def _unbind_selected_preset(self) -> None:
-        win = self.win
+        """删除当前选中（currentItem）预设在该地图上的档位。"""
         map_name = self._selected_map()
         if not map_name:
             return
         it = self.list_bound.currentItem()
         preset = str(it.data(Qt.ItemDataRole.UserRole) or "") if it is not None else ""
         if not preset:
-            win.log("请先在「地图预设档位」列表里选中要删除的预设档位", "warn")
+            self.win.log("请先在「地图预设档位」列表里选中要删除的预设档位", "warn")
+            return
+        self._unbind_presets([preset], confirm=True)
+
+    def _unbind_presets(self, presets: list[str], confirm: bool = True) -> None:
+        """批量删除预设档位（默认一次确认；只删已绑定的，未绑定的自动跳过）。"""
+        win = self.win
+        map_name = self._selected_map()
+        if not map_name:
             return
         store = getattr(win, "snap_store", None)
         if store is None:
             return
-        is_active = store.active_preset(map_name) == preset
-        msg = f"删除预设「{preset}」在地图「{map_name}」上的存档点？\n\n"
-        msg += "· 该预设在这张地图上的存档点会被删除（解除绑定）；\n"
-        if is_active:
-            msg += "· 它正是当前档：删除后地图配置会还原到初始档；\n"
-        msg += ("· 若该预设不再绑定任何地图，它的模组配置存档点也会一并删除；\n"
-                "· 不会删除预设本身，也不会动模组文件。")
-        ans = QMessageBox.question(
-            self, "删除预设档位", msg,
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if ans != QMessageBox.StandardButton.Yes:
+        want = [p for p in dict.fromkeys(str(x) for x in presets if x)]
+        targets = [p for p in want if store.has_preset(map_name, p)]
+        if not targets:
+            win.log(f"所选预设都没有绑定到地图「{map_name}」，没有可删除的档位", "warn")
             return
+        active = store.active_preset(map_name)
+        if confirm:
+            if len(targets) == 1:
+                msg = f"删除预设「{targets[0]}」在地图「{map_name}」上的存档点？\n\n"
+            else:
+                lines = "、".join(f"「{p}」" for p in targets[:6]) + ("…" if len(targets) > 6 else "")
+                msg = (f"删除所选 {len(targets)} 个预设档位在地图「{map_name}」上的存档点？\n\n"
+                       f"{lines}\n\n")
+            msg += "· 这些预设在这张地图上的存档点会被删除（解除绑定）；\n"
+            if active in targets:
+                msg += "· 其中包含当前档：删除后地图配置会还原到初始档；\n"
+            msg += ("· 若预设不再绑定任何地图，它的模组配置存档点也会一并删除；\n"
+                    "· 不会删除预设本身，也不会动模组文件。")
+            ans = QMessageBox.question(
+                self, "删除预设档位", msg,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if ans != QMessageBox.StandardButton.Yes:
+                return
         mission = core.mission_dir_for(win.ws, map_name)
         exp_dir = self._bound_exp_dir()
-        try:
-            r = store.unbind(map_name, preset, mission=mission, exp_dir=exp_dir)
-        except Exception as exc:  # noqa: BLE001
-            win.log(f"删除预设档位失败：{exc}", "error")
-            return
-        for ln in r.lines:
-            win.log(ln, "ok" if r.ok else "warn")
-        for err in r.errors:
-            win.log(f"地图配置存档：{err}", "error")
-        if not r.ok:
-            return
-        if is_active:
+        for preset in targets:
+            was_active = store.active_preset(map_name) == preset
             try:
-                ce_swap.set_state_owner(mission, store.active_preset(map_name))
-            except Exception:  # noqa: BLE001
-                pass
-            try:
-                b = win.map_store.get(map_name)
-                if b.preset == preset:
-                    win.map_store.set_binding(core.MapBinding(
-                        map=map_name, preset="", profiles=b.profiles, cfg=b.cfg))
-            except Exception:  # noqa: BLE001
-                pass
+                r = store.unbind(map_name, preset, mission=mission, exp_dir=exp_dir)
+            except Exception as exc:  # noqa: BLE001
+                win.log(f"删除预设档位失败（{preset}）：{exc}", "error")
+                continue
+            for ln in r.lines:
+                win.log(ln, "ok" if r.ok else "warn")
+            for err in r.errors:
+                win.log(f"地图配置存档：{err}", "error")
+            if not r.ok:
+                continue
+            if was_active:
+                try:
+                    ce_swap.set_state_owner(mission, store.active_preset(map_name))
+                except Exception:  # noqa: BLE001
+                    pass
+                try:
+                    b = win.map_store.get(map_name)
+                    if b.preset == preset:
+                        win.map_store.set_binding(core.MapBinding(
+                            map=map_name, preset="", profiles=b.profiles, cfg=b.cfg))
+                except Exception:  # noqa: BLE001
+                    pass
         win._refresh()
         self.refresh_list(keep=map_name)
         win._refresh_snapshot_labels()
@@ -4788,7 +4924,7 @@ class MainWindow(QMainWindow):
 
         # ---- 左侧主栏：模组（放大的主区域）----
         left = QVBoxLayout(); left.setSpacing(8)
-        p1 = Panel("模组", "当前预设的模组 · 右键模组可设为仅服务端 / 删除，空白处右键新增", icon="box")
+        p1 = Panel("模组", "当前预设的模组 · Shift/Ctrl 多选 · 右键批量编辑/删除 · 空白处右键或点「添加模组」", icon="box")
         # 列标题：模组 | 备注
         hdr = QWidget()
         hdr.setObjectName("modColHeader")
@@ -4800,9 +4936,15 @@ class MainWindow(QMainWindow):
         p1.body.addWidget(hdr)
 
         self.list_preset = QListWidget(); self.list_preset.setObjectName("modList")
+        self.list_preset.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.list_preset.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.list_preset.customContextMenuRequested.connect(self._on_mod_context_menu)
         self.list_preset.setItemDelegate(_WidgetRowDelegate(self.list_preset))
+        # Delete 键批量删除所选模组（键盘事件到达 QListWidget 本身，装在其上监听）
+        self.list_preset.installEventFilter(self)
+        # 双击备注框区域进入编辑（只读备注框鼠标穿透，双击事件落到 viewport 上）
+        self._mod_viewport = self.list_preset.viewport()
+        self._mod_viewport.installEventFilter(self)
         try:
             self.list_preset.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             self.list_preset.setTextElideMode(Qt.TextElideMode.ElideRight)
@@ -4810,15 +4952,23 @@ class MainWindow(QMainWindow):
             self.list_preset.setSpacing(0)
         except Exception:
             pass
+        self.list_preset.setToolTip(
+            "单击选中模组；按住 Shift 连选、按住 Ctrl 逐个多选；\n"
+            "选中后右键 = 批量设为/取消仅服务端、批量编辑备注、批量删除；\n"
+            "选中后按 Delete 键 = 批量从预设删除\n"
+            "斜体占位行 / 空白处右键 = 新增模组"
+        )
         p1.body.addWidget(self.list_preset, 1)
         bar1 = QHBoxLayout(); bar1.setSpacing(8)
         bar1.setContentsMargins(0, 8, 0, 0)
+        self.btn_add_mod = _btn("添加模组"); self.btn_add_mod.clicked.connect(self._add_mods_dialog)
+        self.btn_add_mod.setToolTip("从主模组源 / 自定义模组源里勾选 @ 模组加入当前预设")
         self.btn_link = _btn("创建链接", "primary"); self.btn_link.clicked.connect(self._link_preset)
         self.btn_link.setToolTip("按当前选中预设，在模组目录创建/替换链接（只建链接，不复制文件）")
         b_unmount = _btn("拆除全部链接"); b_unmount.clicked.connect(self._unmount_all)
-        self.btn_link.setFixedHeight(32); b_unmount.setFixedHeight(32)
+        self.btn_add_mod.setFixedHeight(32); self.btn_link.setFixedHeight(32); b_unmount.setFixedHeight(32)
         self.btn_unmount = b_unmount
-        bar1.addWidget(self.btn_link, 1); bar1.addWidget(b_unmount)
+        bar1.addWidget(self.btn_add_mod); bar1.addWidget(self.btn_link, 1); bar1.addWidget(b_unmount)
         p1.body.addLayout(bar1)
         left.addWidget(p1, 1)
 
@@ -4884,6 +5034,7 @@ class MainWindow(QMainWindow):
             nm.setText(fm.elidedText(full, Qt.TextElideMode.ElideRight, MOD_NAME_COL_W - 8))
         except Exception:
             nm.setText(full)
+        nm.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         nm.setToolTip(
             full + ("\n仅服务端：只链接到服务端模组目录（-serverMod=），不进客户端模组目录"
                     if server_only else "\n客户端模组（-mod=）；右键可设为仅服务端或删除")
@@ -4935,32 +5086,207 @@ class MainWindow(QMainWindow):
         else:
             self.log(f"已清除备注：{mod}", "dim")
 
-    # ---------- 模组右键菜单：仅服务端 / 删除 / 空白新增（全部同步回预设）----------
+    # ---------- 模组右键菜单：支持 Shift/Ctrl 多选后批量编辑 / 批量删除（全部同步回预设）----------
+    def _selected_mod_items(self) -> list[tuple[str, bool]]:
+        """模组表当前选中的 [(模组名, 是否仅服务端)]，按列表显示顺序；占位行自动忽略。"""
+        picked: dict[str, bool] = {}
+        for it in self.list_preset.selectedItems():
+            nm = it.data(Qt.ItemDataRole.UserRole)
+            if nm:
+                picked[str(nm)] = bool(it.data(Qt.ItemDataRole.UserRole + 1))
+        if not picked:
+            return []
+        order: list[str] = []
+        for i in range(self.list_preset.count()):
+            nm = self.list_preset.item(i).data(Qt.ItemDataRole.UserRole)
+            if nm and str(nm) in picked and str(nm) not in order:
+                order.append(str(nm))
+        return [(m, picked[m]) for m in order]
+
+    def _select_mods(self, mods: list[str]) -> None:
+        """刷新后把选择恢复到指定模组（批量操作后保持多选，方便继续操作）。"""
+        want = {str(m) for m in mods if m}
+        if not want:
+            return
+        self.list_preset.blockSignals(True)
+        try:
+            last = None
+            for i in range(self.list_preset.count()):
+                it = self.list_preset.item(i)
+                nm = it.data(Qt.ItemDataRole.UserRole)
+                if nm and str(nm) in want:
+                    it.setSelected(True)
+                    last = it
+            if last is not None:
+                self.list_preset.setCurrentItem(last, QItemSelectionModel.SelectionFlag.NoUpdate)
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            self.list_preset.blockSignals(False)
+
     def _on_mod_context_menu(self, pos) -> None:
         from PySide6.QtWidgets import QMenu
         item = self.list_preset.itemAt(pos)
         menu = QMenu(self)
-        if item is None:
+        if item is None or not item.data(Qt.ItemDataRole.UserRole):
             act_add = menu.addAction("新增模组…")
             act_add.setToolTip("从模组源里选 @ 模组加入当前预设")
             chosen = menu.exec(self.list_preset.viewport().mapToGlobal(pos))
             if chosen is act_add:
                 self._add_mods_dialog()
             return
-        mod = str(item.data(Qt.ItemDataRole.UserRole) or item.text())
-        server_only = bool(item.data(Qt.ItemDataRole.UserRole + 1))
-        act_toggle = menu.addAction("取消「仅服务端」（改回客户端模组）" if server_only
-                                    else "设为仅服务端（只在服务端加载）")
-        act_note = menu.addAction("编辑备注…")
-        menu.addSeparator()
-        act_del = menu.addAction("从预设删除该模组")
+        # 右键点在未选中的行上：只选中这一行（避免误操作其它已选）；点在已选区域内保留多选
+        if not item.isSelected():
+            self.list_preset.clearSelection()
+            item.setSelected(True)
+            self.list_preset.setCurrentItem(item, QItemSelectionModel.SelectionFlag.NoUpdate)
+        pairs = self._selected_mod_items()
+        if not pairs:
+            return
+        mods = [m for m, _ in pairs]
+        n = len(mods)
+        n_server = sum(1 for _, so in pairs if so)
+        acts = {}
+
+        def add(key: str, text: str, tip: str = ""):
+            a = menu.addAction(text)
+            if tip:
+                a.setToolTip(tip)
+            acts[a] = key
+            return a
+
+        if n == 1:
+            mod, server_only = pairs[0]
+            if server_only:
+                add("unserver", "取消「仅服务端」（改回客户端模组）")
+            else:
+                add("server", "设为仅服务端（只在服务端加载）")
+            add("note", "编辑备注…")
+            add("add", "新增模组…")
+            menu.addSeparator()
+            add("del", "从预设删除该模组")
+        else:
+            if n_server < n:
+                add("server", f"所选 {n} 个设为仅服务端（只在服务端加载）")
+            if n_server:
+                add("unserver", f"所选 {n_server} 个取消「仅服务端」（改回客户端）")
+            add("note", f"批量编辑备注（所选 {n} 个）…")
+            add("add", "新增模组…")
+            menu.addSeparator()
+            add("del", f"从预设删除所选 {n} 个模组…")
         chosen = menu.exec(self.list_preset.viewport().mapToGlobal(pos))
-        if chosen is act_toggle:
-            self._toggle_server_only(mod)
-        elif chosen is act_note:
-            self._edit_mod_note(mod)
-        elif chosen is act_del:
-            self._remove_mod_from_preset(mod)
+        act = acts.get(chosen)
+        if act == "server":
+            self._set_mods_server_only(mods, True)
+        elif act == "unserver":
+            self._set_mods_server_only(mods, False)
+        elif act == "note":
+            self._edit_mods_note(mods)
+        elif act == "add":
+            self._add_mods_dialog()
+        elif act == "del":
+            self._remove_mods_from_preset(mods)
+
+    def _set_mods_server_only(self, mods: list[str], flag: bool) -> None:
+        """批量把模组设为 / 取消「仅服务端」，一次写回当前预设并保持选择。"""
+        p = self._current_preset()
+        if p is None:
+            self.log("请先选择或添加预设，再标记服务端模组", "warn")
+            return
+        want = [m for m in dict.fromkeys(mods) if m]
+        if not want:
+            return
+        cur_mods = p.normalized_mods()
+        cur_smods = p.normalized_server_mods()
+        changed: list[str] = []
+        if flag:
+            for m in want:
+                if m not in cur_smods or m in cur_mods:
+                    changed.append(m)
+                cur_mods = [x for x in cur_mods if x != m]
+                if m not in cur_smods:
+                    cur_smods.append(m)
+        else:
+            for m in want:
+                if m in cur_smods:
+                    changed.append(m)
+                cur_smods = [x for x in cur_smods if x != m]
+                if m not in cur_mods:
+                    cur_mods.append(m)
+        if not changed:
+            self.log("所选模组已经" + ("是「仅服务端」" if flag else "是客户端模组"), "dim")
+            return
+        self.store.upsert(p.name, cur_mods, cur_smods)
+        self._refresh_preset(select=want)
+        self._sync_action_states()
+        if len(want) == 1:
+            m = want[0]
+            msg = (f"已设为「仅服务端」：{m}（已同步预设「{p.name}」，重新创建链接/启动后生效）" if flag
+                   else f"已取消「仅服务端」：{m} → 改回客户端模组（已同步预设「{p.name}」）")
+        else:
+            msg = (f"已将所选 {len(changed)} 个模组设为「仅服务端」（已同步预设「{p.name}」，重新创建链接/启动后生效）"
+                   if flag else
+                   f"已取消所选 {len(changed)} 个模组的「仅服务端」（改回客户端模组，已同步预设「{p.name}」）")
+        self.log(msg, "ok")
+
+    def _edit_mods_note(self, mods: list[str]) -> None:
+        """批量编辑备注：为所选模组写入同一条备注（留空 = 清除备注）。"""
+        want = [m for m in dict.fromkeys(mods) if m]
+        if not want:
+            return
+        if len(want) == 1:
+            self._edit_mod_note(want[0])
+            return
+        old_vals = {self.mod_notes.get(m) for m in want}
+        cur = old_vals.pop() if len(old_vals) == 1 else ""
+        label = (f"为所选 {len(want)} 个模组设置同一条备注：\n{', '.join(want)}\n\n"
+                 + ("（原备注不一致，已留空）" if cur == "" else "（留空 = 清除全部备注）"))
+        txt, ok = QInputDialog.getText(self, f"批量编辑备注（{len(want)} 个模组）", label, text=cur)
+        if not ok:
+            return
+        txt = txt.strip()
+        for m in want:
+            self.mod_notes.set(m, txt)
+        self._refresh_preset(select=want)
+        self._sync_action_states()
+        self.log((f"已为 {len(want)} 个模组设置备注：{txt}" if txt
+                  else f"已清除 {len(want)} 个模组的备注"), "ok" if txt else "dim")
+
+    def _remove_mods_from_preset(self, mods: list[str], confirm: bool = True) -> None:
+        """从当前预设批量删除模组（默认弹确认；只改预设，不动模组文件）。"""
+        p = self._current_preset()
+        if p is None:
+            return
+        want = [m for m in dict.fromkeys(mods) if m]
+        if not want:
+            return
+        if confirm:
+            if len(want) == 1:
+                msg = (f"从预设「{p.name}」删除模组 {want[0]}？\n"
+                       "（只改预设，不动模组文件；已建链接点「创建链接」后同步拆除）")
+            else:
+                shown = "、".join(want[:6]) + ("…" if len(want) > 6 else "")
+                msg = (f"从预设「{p.name}」删除所选 {len(want)} 个模组？\n{shown}\n"
+                       "（只改预设，不动模组文件；已建链接点「创建链接」后同步拆除）")
+            if QMessageBox.question(self, "删除模组", msg) != QMessageBox.StandardButton.Yes:
+                return
+        dead = set(want)
+        mods_l = [m for m in p.normalized_mods() if m not in dead]
+        smods_l = [m for m in p.normalized_server_mods() if m not in dead]
+        self.store.upsert(p.name, mods_l, smods_l)
+        self._refresh_preset()
+        self._build_preset_items()
+        self._sync_action_states()
+        shown = "、".join(want[:6]) + ("…" if len(want) > 6 else "")
+        self.log(f"已从预设「{p.name}」删除 {len(want)} 个模组：{shown}（已同步预设；已建链接点「创建链接」后同步拆除）",
+                 "ok")
+
+    def _delete_selected_mods(self) -> None:
+        """Delete 键：批量删除当前选中的模组（带确认）。"""
+        pairs = self._selected_mod_items()
+        if not pairs:
+            return
+        self._remove_mods_from_preset([m for m, _ in pairs])
 
     def _toggle_server_only(self, mod: str) -> None:
         """把模组在「客户端」与「仅服务端」之间切换，并写回当前预设。"""
@@ -5048,7 +5374,7 @@ class MainWindow(QMainWindow):
 
 
     # ---------- 信号 ----------
-    def eventFilter(self, obj, event):  # noqa: N802
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
         from PySide6.QtCore import QEvent
         if obj is getattr(self, "env_badge", None) and event.type() == QEvent.Type.MouseButtonRelease:
             if self.ws.valid:
@@ -5056,6 +5382,39 @@ class MainWindow(QMainWindow):
             else:
                 self._settings_dialog()
             return True
+        # 预设表 viewport：双击空白区域 = 添加预设（itemDoubleClicked 不会为空白处发出）
+        if obj is getattr(self, "_preset_viewport", None) and event.type() == QEvent.Type.MouseButtonDblClick:
+            try:
+                pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+                if self.list_presets.itemAt(pos) is None:
+                    self._add_preset()
+                    return True
+            except Exception:  # noqa: BLE001
+                pass
+        # 模组表 viewport：双击某行的备注框区域 = 进入备注编辑
+        if obj is getattr(self, "_mod_viewport", None) and event.type() == QEvent.Type.MouseButtonDblClick:
+            try:
+                pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+                item = self.list_preset.itemAt(pos)
+                row = self.list_preset.itemWidget(item) if item is not None else None
+                ed = getattr(row, "note_edit", None) if row is not None else None
+                if ed is not None:
+                    tl = ed.mapTo(self._mod_viewport, QPoint(0, 0))
+                    rect = QRect(tl, ed.size())
+                    if rect.contains(pos):
+                        self.list_preset.setCurrentItem(item)
+                        ed.begin_edit()
+                        return True
+            except Exception:  # noqa: BLE001
+                pass
+        # 模组表：Delete 键 = 批量删除所选模组
+        if obj is getattr(self, "list_preset", None) and event.type() == QEvent.Type.KeyPress:
+            try:
+                if event.key() == Qt.Key.Key_Delete and self._selected_mod_items():
+                    self._delete_selected_mods()
+                    return True
+            except Exception:  # noqa: BLE001
+                pass
         return super().eventFilter(obj, event)
 
     def _wire(self) -> None:
@@ -5178,9 +5537,11 @@ class MainWindow(QMainWindow):
         sel_item = None
         for nm in names:
             pr = self.store.get(nm)
-            client_n = len(pr.normalized_mods()) if pr else 0
-            server_n = len(pr.normalized_server_mods()) if pr else 0
-            cnt = client_n + server_n
+            # 同一个模组可能同时列在 mods / server_mods（按仅服务端处理），按行统计避免重复计数
+            rows = self._preset_mod_rows(pr) if pr else []
+            server_n = sum(1 for _, so in rows if so)
+            client_n = len(rows) - server_n
+            cnt = len(rows)
             is_linked = nm == linked
             it = QListWidgetItem(
                 f"{'●' if is_linked else '○'} {nm} · {cnt} 个"
@@ -5303,20 +5664,6 @@ class MainWindow(QMainWindow):
                 names.append(str(nm))
         return names
 
-    def eventFilter(self, obj, event) -> bool:  # noqa: N802
-        """预设表 viewport：双击空白区域 = 添加预设（itemDoubleClicked 不会为空白处发出）。"""
-        if obj is getattr(self, "_preset_viewport", None):
-            try:
-                from PySide6.QtCore import QEvent
-                if event.type() == QEvent.Type.MouseButtonDblClick:
-                    pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
-                    if self.list_presets.itemAt(pos) is None:
-                        self._add_preset()
-                        return True
-            except Exception:  # noqa: BLE001
-                pass
-        return super().eventFilter(obj, event)
-
     def _on_preset_context_menu(self, pos) -> None:
         """预设表右键：点上 = 删除（可 Shift 连选 / Ctrl 多选后批量删除）；点空白 = 添加预设。"""
         from PySide6.QtWidgets import QMenu
@@ -5367,7 +5714,8 @@ class MainWindow(QMainWindow):
         self.log(f"正在按预设「{p.name}」创建链接（{n} 个模组）…", "sys")
         self._mount_preset(p)
 
-    def _refresh_preset(self) -> None:
+    def _refresh_preset(self, select: list[str] | None = None) -> None:
+        """重建模组表；select 传模组名列表时刷新后恢复这些行的多选状态。"""
         self.list_preset.clear()
         name = self._selected_preset_name()
         p = self.store.get(name) if name else None
@@ -5376,9 +5724,11 @@ class MainWindow(QMainWindow):
         else:
             rows = self._preset_mod_rows(p)
             if not rows:
-                self.list_preset.addItem(_muted_item("（该预设没有模组：在空白处右键可「新增模组」）"))
+                self.list_preset.addItem(_muted_item("（该预设没有模组：点「添加模组」或空白处右键新增）"))
             for mod, server_only in rows:
                 self._add_mod_row(mod, server_only)
+        if select:
+            self._select_mods(select)
         self._sync_action_states()
 
     def _sync_action_states(self) -> None:
@@ -5387,6 +5737,8 @@ class MainWindow(QMainWindow):
             ws_ok = bool(self.ws.valid)
             preset_ok = bool(self._current_preset())
             links_n = len(core.links_in(self.ws.mods_dir)) if ws_ok else 0
+            if hasattr(self, "btn_add_mod"):
+                self.btn_add_mod.setEnabled(preset_ok)
             if hasattr(self, "btn_link"):
                 self.btn_link.setEnabled(ws_ok and preset_ok)
             if hasattr(self, "btn_unmount"):
