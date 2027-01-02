@@ -5537,7 +5537,7 @@ class MainWindow(QMainWindow):
             it.setData(Qt.ItemDataRole.UserRole, nm)
             it.setToolTip(
                 f"预设「{nm}」：{client_n} 个客户端模组 + {server_n} 个仅服务端模组；"
-                + ("当前模组目录即按此预设链接" if is_linked else "点击选中 → 左侧查看模组 → 点「创建链接」挂载")
+                + ("当前模组目录即按此预设链接" if is_linked else "点击切换 → 左侧查看模组 → 点「创建链接」挂载")
             )
             if is_linked:
                 it.setForeground(T_qcolor(T.OK))
@@ -5616,10 +5616,11 @@ class MainWindow(QMainWindow):
                     return str(nm)
         return str(self.settings.get("active_preset", "") or "")
 
-    def _on_preset_clicked(self, item) -> None:
-        """在预设表点一行：只选中预设 → 右侧模组清单随之更替；不自动链接。
+    def _on_preset_clicked(self, item, bind_map: bool = True) -> None:
+        """在预设表点一行：切换当前预设（右侧模组清单随之更替），并自动把当前地图的绑定预设切到它。
 
-        真正挂载/替换链接由右侧「创建链接」按钮执行（便于先预览再决定）。
+        ★ 模组页为主：点击切换预设 = 地图「当前绑定预设」立即换成这个预设（未绑定过的自动绑定，
+          只登记绑定 + 记录原版备份，不自动替换磁盘配置）；真正建/换模组链接仍由「创建链接」执行。
         """
         if item is None:
             return
@@ -5634,6 +5635,8 @@ class MainWindow(QMainWindow):
             self.log("服务器目录未就绪，先完成设置再切换预设", "error")
             return
         self.settings.set("active_preset", name); self.settings.save()
+        if bind_map:
+            self._bind_map_to_preset(name)
         self._refresh_preset()
         self._status_tick()
         self._update_guide()
@@ -5642,6 +5645,28 @@ class MainWindow(QMainWindow):
             self.log(f"已选中预设「{name}」（{n} 个模组，已链接）", "dim")
         else:
             self.log(f"已选中预设「{name}」：{n} 个模组（未链接），点「创建链接」挂载", "info")
+
+    def _bind_map_to_preset(self, name: str) -> bool:
+        """模组页切换预设时调用：把当前地图的「当前绑定预设」自动换成这个预设。
+
+        * 预设未绑定过 → 绑定到当前地图并从原版建档；
+        * 已绑定但不是当前档 → 设为当前档；
+        * 已经是当前档 → 不重复写盘；
+        只登记绑定与备份，不自动替换磁盘配置（磁盘配置仍由配置页「切换至当前预设」手动切换）。
+        """
+        if not getattr(self, "ws", None) or not self.ws.valid:
+            return False
+        map_name, mission, _exp = self._snap_paths()
+        if not map_name or mission is None:
+            return False
+        store = self.snap_store
+        if store.active_preset(map_name, mission) == name and store.has_preset(map_name, name, mission):
+            return False
+        ok = self._on_preset_loaded(name, self._linked_preset_name(), bind=True,
+                                    map_name=map_name, mission=mission)
+        if ok:
+            self.log(f"已把地图「{map_name}」的当前绑定预设切换为「{name}」", "ok")
+        return ok
 
     def _selected_preset_names(self) -> list[str]:
         """预设表里当前选中的所有预设名（按列表顺序；占位行无 UserRole 会被忽略）。"""
@@ -5668,7 +5693,7 @@ class MainWindow(QMainWindow):
         if not item.isSelected():
             self.list_presets.clearSelection()
             item.setSelected(True)
-            self._on_preset_clicked(item)
+            self._on_preset_clicked(item, bind_map=False)
         names = self._selected_preset_names()
         if not names:
             return

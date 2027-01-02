@@ -92,6 +92,32 @@ for i in range(win.list_presets.count()):
 win._refresh_preset()
 texts = [win.list_preset.item(i).text() for i in range(win.list_preset.count())]
 check(texts == ["@B", "@S（仅服务端）"], f"仅服务端模组带括号标注 ({texts})")
+
+# 3.1) 模组页为主：点击切换预设 → 地图的当前绑定预设自动跟着换（未绑定过的自动绑定）
+_ss = win.snap_store
+_mname = "dayzOffline.chernarusplus"
+check(_ss.active_preset(_mname) == "预设乙" and _ss.has_preset(_mname, "预设乙"),
+      f"切换预设自动更换地图当前绑定预设 ({_ss.active_preset(_mname)})")
+check(win._bind_map_to_preset("预设乙") is False, "已是地图当前档的预设不重复写盘")
+for i in range(win.list_presets.count()):
+    it = win.list_presets.item(i)
+    if it.data(Qt.ItemDataRole.UserRole) == "预设甲":
+        win._on_preset_clicked(it, bind_map=False)
+        break
+check(_ss.active_preset(_mname) == "预设乙", "右键选中（不触发切换绑定）不会改动地图绑定预设")
+for i in range(win.list_presets.count()):
+    it = win.list_presets.item(i)
+    if it.data(Qt.ItemDataRole.UserRole) == "预设甲":
+        win._on_preset_clicked(it)
+        break
+check(_ss.active_preset(_mname) == "预设甲", f"切到 预设甲 → 地图当前绑定预设更换为 预设甲 ({_ss.active_preset(_mname)})")
+for i in range(win.list_presets.count()):
+    it = win.list_presets.item(i)
+    if it.data(Qt.ItemDataRole.UserRole) == "预设乙":
+        win._on_preset_clicked(it)
+        break
+check(_ss.active_preset(_mname) == "预设乙" and win._selected_preset_name() == "预设乙",
+      "切回 预设乙 → 地图当前绑定预设同步为 预设乙")
 it_s = win.list_preset.item(1)
 from app import theme_v2 as T
 check(it_s.foreground().color().name().lower() == T.INFO.lower(), "仅服务端行颜色用 INFO 强调色")
